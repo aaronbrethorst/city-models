@@ -1,0 +1,458 @@
+// Lidar cities: WebGL viewer.
+// A picker lists every exported city (viewer/data/cities.json); choosing one
+// rebuilds the same carved block as build_city.py from its packed heightfield,
+// with orbit controls and a movable sun (manual angles or the real local sun).
+//
+// URL: ?city=<slug> opens a city directly; add &res=0.5 for the 0.5 m grid
+// (4x the triangles; needs a strong GPU).
+
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import GUI from "lil-gui";
+
+const BASE_THICKNESS = 30; // meters below the lowest point, as in build_city.py
+
+const $ = (id) => document.getElementById(id);
+const statusEl = $("status"), hudEl = $("hud"), pickerEl = $("picker");
+const setStatus = (t) => { statusEl.textContent = t; statusEl.style.display = t ? "grid" : "none"; };
+
+// ---------------------------------------------------------------- renderer / scene (shared by all cities)
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = 1.45;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false; // static scene: re-render shadows only when something moves
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color("#c9ccd1");
+
+// Three.js is Y-up: x = east, y = up, z = south (row 0 of the grid is north).
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 5, 50000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.screenSpacePanning = true;
+controls.maxPolarAngle = Math.PI / 2 - 0.03;
+controls.minDistance = 50;
+
+const params = {
+  color: "#efeeea", roughness: 0.9, exaggeration: 1.0,
+  realSun: false, azimuth: 290, elevation: 32, date: "", hour: 15.5,
+  sunIntensity: 3.6, ambient: 1.0, shadowSoftness: 2,
+};
+
+const material = new THREE.MeshStandardMaterial({
+  color: params.color, roughness: params.roughness, metalness: 0, flatShading: true,
+});
+const wallMaterial = material.clone();
+wallMaterial.side = THREE.DoubleSide;
+
+// "Table" under the block that only shows the block's shadow.
+const table = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+  new THREE.ShadowMaterial({ opacity: 0.18 }));
+table.position.y = -BASE_THICKNESS - 0.5;
+table.receiveShadow = true;
+scene.add(table);
+
+const hemi = new THREE.HemisphereLight("#eef2f7", "#8d877e", params.ambient);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight("#fff6ea", params.sunIntensity);
+sun.castShadow = true;
+const maxTex = renderer.capabilities.maxTextureSize;
+sun.shadow.mapSize.set(Math.min(8192, maxTex), Math.min(8192, maxTex));
+sun.shadow.bias = -0.0003;
+sun.shadow.normalBias = 0.6;
+sun.shadow.radius = params.shadowSoftness;
+scene.add(sun, sun.target);
+
+// ---------------------------------------------------------------- city state
+let manifest = [];
+let city = null; // { info, meta, heights, W, H, R, S, widthM, depthM, span, perimeter, meshes }
+let loadToken = 0;
+
+async function fetchWithProgress(url, label) {
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`${url}: HTTP ${resp.status}`);
+  const total = +resp.headers.get("Content-Length") || 0;
+  if (!total || !resp.body) return resp.arrayBuffer();
+  const buf = new Uint8Array(total);
+  const reader = resp.body.getReader();
+  for (let got = 0; ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf.set(value, got);
+    got += value.length;
+    setStatus(`${label} ${Math.round((got / total) * 100)}%`);
+  }
+  return buf.buffer;
+}
+
+function buildTerrain(c) {
+  const { W, H, R, S, heights } = c;
+  const pos = new Float32Array(W * H * 3);
+  for (let r = 0, i = 0; r < H; r++) {
+    const z = (r - (H - 1) / 2) * R;
+    for (let col = 0; col < W; col++, i++) {
+      pos[i * 3] = (col - (W - 1) / 2) * R;
+      pos[i * 3 + 1] = heights[i] * S;
+      pos[i * 3 + 2] = z;
+    }
+  }
+  const idx = new Uint32Array((W - 1) * (H - 1) * 6);
+  for (let r = 0, k = 0; r < H - 1; r++) {
+    for (let col = 0; col < W - 1; col++) {
+      const a = r * W + col, b = a + 1, d = a + W, e = d + 1; // NW, NE, SW, SE
+      idx[k++] = a; idx[k++] = d; idx[k++] = e;
+      idx[k++] = a; idx[k++] = e; idx[k++] = b;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.computeVertexNormals(); // used by shadow normalBias; shading itself is flat
+  g.computeBoundingSphere();
+  return g;
+}
+
+function perimeterOf(W, H) {
+  const p = [];
+  for (let c = 0; c < W - 1; c++) p.push([H - 1, c]);
+  for (let r = H - 1; r > 0; r--) p.push([r, W - 1]);
+  for (let c = W - 1; c > 0; c--) p.push([0, c]);
+  for (let r = 0; r < H - 1; r++) p.push([r, 0]);
+  return p;
+}
+
+function buildWalls(c, exaggeration) {
+  const { W, H, R, S, heights, perimeter } = c;
+  const n = perimeter.length, pos = new Float32Array(n * 18);
+  const P = ([r, col], top) => [(col - (W - 1) / 2) * R,
+    top ? heights[r * W + col] * S * exaggeration : -BASE_THICKNESS, (r - (H - 1) / 2) * R];
+  for (let i = 0; i < n; i++) {
+    const p0 = perimeter[i], p1 = perimeter[(i + 1) % n];
+    const t0 = P(p0, true), t1 = P(p1, true), b0 = P(p0, false), b1 = P(p1, false);
+    pos.set([...t0, ...b0, ...b1, ...t0, ...b1, ...t1], i * 18);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+function disposeCity() {
+  if (!city) return;
+  for (const m of Object.values(city.meshes)) { scene.remove(m); m.geometry.dispose(); }
+  city = null;
+}
+
+async function loadCity(slug, { push = true } = {}) {
+  const info = manifest.find((c) => c.slug === slug);
+  if (!info) { openPicker(); return; }
+  const token = ++loadToken;
+  closePicker();
+  if (push) {
+    const q = new URLSearchParams(location.search);
+    q.set("city", slug);
+    history.pushState({ city: slug }, "", `?${q}`);
+  }
+  document.title = `${info.name} · Lidar cities`;
+  // The deployed data may ship only the 1 m grids; fall back if 0.5 m isn't there.
+  const wantFine = new URLSearchParams(location.search).get("res") === "0.5";
+  const res = wantFine && (info.resolutions ?? []).includes("0p5m") ? "0p5m" : "1m";
+
+  setStatus(`Loading ${info.name}…`);
+  let meta, heights;
+  try {
+    meta = await (await fetch(`data/${slug}/height_${res}.json`)).json();
+    heights = new Uint16Array(await fetchWithProgress(`data/${slug}/height_${res}.bin`, `Loading ${info.name}…`));
+  } catch (err) {
+    setStatus(`Couldn't load ${info.name}: ${err.message}`);
+    return;
+  }
+  if (token !== loadToken) return; // user picked another city meanwhile
+
+  setStatus(`Building ${info.name}…`);
+  await new Promise(requestAnimationFrame); // let the status paint before the heavy loop
+  disposeCity();
+
+  const W = meta.width, H = meta.height, R = meta.resolution_m;
+  const c = { info, meta, heights, W, H, R, S: meta.scale_m,
+    widthM: (W - 1) * R, depthM: (H - 1) * R, perimeter: perimeterOf(W, H), meshes: {} };
+  c.span = Math.max(c.widthM, c.depthM);
+
+  const terrain = new THREE.Mesh(buildTerrain(c), material);
+  terrain.castShadow = terrain.receiveShadow = true;
+  terrain.scale.y = params.exaggeration;
+  const walls = new THREE.Mesh(buildWalls(c, params.exaggeration), wallMaterial);
+  walls.castShadow = walls.receiveShadow = true;
+  const bottom = new THREE.Mesh(new THREE.PlaneGeometry(c.widthM, c.depthM).rotateX(Math.PI / 2), material);
+  bottom.position.y = -BASE_THICKNESS;
+  c.meshes = { terrain, walls, bottom };
+  scene.add(terrain, walls, bottom);
+  city = c;
+
+  table.scale.set(c.span * 8, 1, c.span * 8);
+  camera.far = c.span * 12;
+  camera.updateProjectionMatrix();
+  controls.maxDistance = c.span * 5;
+
+  if (!params.date) params.date = todayIn(info.tz);
+  if (!params.realSun) {
+    // Default sun: 75° clockwise of the hero camera direction (raking side light,
+    // as in the Seattle render), so every city's hero view starts well lit.
+    params.azimuth = ((info.view_from ?? 215) + 75) % 360;
+    gui.controllersRecursive().forEach((ctl) => ctl.updateDisplay());
+  }
+  $("back-name").textContent = `· ${info.name}`;
+  $("back").style.display = "flex";
+  gui.title(`${info.name}: ${info.area}`);
+  cRealSun.name(`Real ${info.name} sun`);
+  gui.show();
+  setView("hero");
+  updateSun();
+  setStatus("");
+}
+
+// ---------------------------------------------------------------- sun position
+const todayIn = (tz) => new Date().toLocaleDateString("en-CA", { timeZone: tz });
+
+// Time-zone offset (minutes) of tz at a given instant, via Intl.
+function tzOffsetMinutes(date, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(date).map((x) => [x.type, x.value]));
+  return (Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - date.getTime()) / 60000;
+}
+
+function localTimeToUTC(dateStr, hour, tz) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const naive = Date.UTC(y, m - 1, d) + hour * 3600e3;
+  let utc = naive - tzOffsetMinutes(new Date(naive), tz) * 60000;
+  utc = naive - tzOffsetMinutes(new Date(utc), tz) * 60000; // settle DST edges
+  return new Date(utc);
+}
+
+// Low-precision solar position (good to a fraction of a degree, plenty for shading).
+function solarPosition(date, lat, lon) {
+  const rad = Math.PI / 180;
+  const d = date.getTime() / 86400000 + 2440587.5 - 2451545.0;
+  const g = (357.529 + 0.98560028 * d) * rad;
+  const q = 280.459 + 0.98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad;
+  const e = (23.439 - 0.00000036 * d) * rad;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+  const dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+  const ha = (gmst * 15 + lon) * rad - ra;
+  const phi = lat * rad;
+  const el = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(ha));
+  const az = Math.atan2(-Math.sin(ha) * Math.cos(dec),
+    Math.sin(dec) * Math.cos(phi) - Math.cos(dec) * Math.sin(phi) * Math.cos(ha));
+  return { azimuth: ((az / rad) + 360) % 360, elevation: el / rad };
+}
+
+function fitShadowCamera() {
+  const reach = Math.hypot(city.widthM, city.depthM) / 2 * 1.15;
+  const top = city.meta.relief_m * params.exaggeration;
+  const dist = city.span * 2;
+  const cam = sun.shadow.camera;
+  cam.left = -reach; cam.right = reach; cam.top = reach; cam.bottom = -reach;
+  cam.near = dist - reach - top - BASE_THICKNESS;
+  cam.far = dist + reach + top + BASE_THICKNESS;
+  cam.updateProjectionMatrix();
+  return dist;
+}
+
+const fmtHour = (h) => `${String(Math.floor(h)).padStart(2, "0")}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
+
+function updateSun() {
+  if (!city) return;
+  const { info } = city;
+  let { azimuth, elevation } = params;
+  if (params.realSun) {
+    const [lon, lat] = info.center;
+    ({ azimuth, elevation } = solarPosition(localTimeToUTC(params.date, params.hour, info.tz), lat, lon));
+    params.azimuth = Math.round(azimuth * 10) / 10;
+    params.elevation = Math.round(elevation * 10) / 10;
+    gui.controllersRecursive().forEach((c) => c.updateDisplay());
+  }
+  const up = Math.max(elevation, -5) * Math.PI / 180, az = azimuth * Math.PI / 180;
+  // Direction toward the sun: east = +x, north = -z, up = +y.
+  const dir = new THREE.Vector3(Math.sin(az) * Math.cos(up), Math.sin(up), -Math.cos(az) * Math.cos(up));
+  sun.position.copy(dir.multiplyScalar(fitShadowCamera()));
+  sun.target.position.set(0, 0, 0);
+  const daylight = THREE.MathUtils.smoothstep(elevation, -2, 6);
+  sun.intensity = params.sunIntensity * daylight;
+  hemi.intensity = params.ambient * (0.35 + 0.65 * daylight);
+
+  const when = params.realSun ? `${params.date} ${fmtHour(params.hour)} ${info.name} time · ` : "";
+  hudEl.innerHTML = `${when}sun <b>${azimuth.toFixed(0)}°</b> az, <b>${elevation.toFixed(0)}°</b> el` +
+    (elevation < 0 ? " (below horizon)" : "") +
+    `<br>USGS 3DEP ${info.survey.project} · ${city.R} m grid`;
+  invalidate(true);
+}
+
+// ---------------------------------------------------------------- views
+// Each city's hero view looks from its `view_from` compass direction.
+const views = {
+  hero(s, vf) {
+    camera.position.set(Math.sin(vf) * 1.375 * s, 0.70 * s, -Math.cos(vf) * 1.375 * s);
+    controls.target.set(-Math.sin(vf) * 0.058 * s, 0, Math.cos(vf) * 0.058 * s);
+  },
+  top(s) { camera.position.set(0, s * 1.9, 0.001); controls.target.set(0, 0, 0); },
+  street(s, vf) {
+    camera.position.set(Math.sin(vf) * 0.52 * s, 0.12 * s, -Math.cos(vf) * 0.52 * s);
+    controls.target.set(-Math.sin(vf) * 0.07 * s, 40, Math.cos(vf) * 0.07 * s);
+  },
+};
+function setView(name) {
+  if (!city) return;
+  views[name](city.span, (city.info.view_from ?? 215) * Math.PI / 180);
+  controls.update();
+  invalidate();
+}
+
+// ---------------------------------------------------------------- GUI
+const gui = new GUI({ title: "Lidar city" });
+gui.hide();
+const fSun = gui.addFolder("Sun");
+const cRealSun = fSun.add(params, "realSun").name("Real local sun").onChange(() => { toggleSunMode(); updateSun(); });
+const cDate = fSun.add(params, "date").name("Date (YYYY-MM-DD)").onFinishChange(updateSun);
+const cHour = fSun.add(params, "hour", 0, 24, 0.25).name("Local time (h)").onChange(updateSun);
+const cAz = fSun.add(params, "azimuth", 0, 360, 1).name("Azimuth (from N)").onChange(updateSun);
+const cEl = fSun.add(params, "elevation", 2, 90, 1).name("Elevation").onChange(updateSun);
+fSun.add(params, "sunIntensity", 0, 8, 0.1).name("Sun strength").onChange(updateSun);
+fSun.add(params, "ambient", 0, 3, 0.05).name("Sky fill").onChange(updateSun);
+fSun.add(params, "shadowSoftness", 0, 6, 0.5).name("Shadow blur").onChange((v) => { sun.shadow.radius = v; invalidate(true); });
+function toggleSunMode() {
+  const real = params.realSun;
+  cDate.show(real); cHour.show(real);
+  cAz.enable(!real); cEl.enable(!real);
+}
+
+const fModel = gui.addFolder("Model");
+fModel.addColor(params, "color").name("Color").onChange((v) => {
+  material.color.set(v); wallMaterial.color.set(v); invalidate();
+});
+fModel.add(params, "roughness", 0, 1, 0.01).name("Roughness").onChange((v) => {
+  material.roughness = wallMaterial.roughness = v; invalidate();
+});
+fModel.add(params, "exaggeration", 0.5, 4, 0.05).name("Vertical exaggeration").onChange((v) => {
+  if (!city) return;
+  city.meshes.terrain.scale.y = v;
+  city.meshes.walls.geometry.dispose();
+  city.meshes.walls.geometry = buildWalls(city, v);
+  updateSun();
+});
+
+const fView = gui.addFolder("View");
+fView.add({ hero: () => setView("hero") }, "hero").name("Hero");
+fView.add({ top: () => setView("top") }, "top").name("Top down");
+fView.add({ street: () => setView("street") }, "street").name("Low angle");
+fView.add({ shot: screenshot }, "shot").name("Save screenshot (PNG)");
+toggleSunMode();
+
+// ---------------------------------------------------------------- picker
+const surveyYear = (s) => (`${s.project} ${s.ept}`.match(/20\d\d/) || [""])[0];
+
+function renderCards() {
+  const cards = $("cards");
+  if (!manifest.length) {
+    cards.innerHTML = `<div class="empty">No cities exported yet. Run <code>mise run cities</code>.</div>`;
+    return;
+  }
+  cards.replaceChildren(...manifest.map((c) => {
+    const el = document.createElement("button");
+    el.className = "card" + (city?.info.slug === c.slug ? " current" : "");
+    el.dataset.slug = c.slug;
+    const km = (m) => (m / 1000).toFixed(1);
+    const year = surveyYear(c.survey);
+    el.innerHTML = `
+      <div class="thumb" style="background-image:url('data/${c.slug}/thumb.png')"></div>
+      <div class="meta">
+        <div class="name">${c.name}<small>${c.state}</small></div>
+        <div class="area">${c.area}</div>
+        <div class="stats">${km(c.width_m)} × ${km(c.depth_m)} km · ${Math.round(c.relief_m)} m relief${year ? ` · ${year} survey` : ""}</div>
+        <div class="survey" title="${c.survey.project}">${c.survey.project}</div>
+      </div>`;
+    el.addEventListener("click", () => loadCity(c.slug));
+    return el;
+  }));
+}
+
+function openPicker({ push = false } = {}) {
+  renderCards();
+  $("close").hidden = !city;
+  pickerEl.classList.add("open");
+  if (push) {
+    const q = new URLSearchParams(location.search);
+    q.delete("city");
+    history.pushState({}, "", q.toString() ? `?${q}` : location.pathname);
+  }
+  document.title = "Lidar cities";
+  (pickerEl.querySelector(".card.current") || pickerEl.querySelector(".card"))?.focus({ preventScroll: true });
+}
+
+function closePicker() { pickerEl.classList.remove("open"); }
+
+$("back").addEventListener("click", () => openPicker({ push: true }));
+$("close").addEventListener("click", () => history.back());
+addEventListener("keydown", (e) => { if (e.key === "Escape" && city && pickerEl.classList.contains("open")) history.back(); });
+addEventListener("popstate", () => route({ push: false }));
+
+function route({ push }) {
+  const slug = new URLSearchParams(location.search).get("city");
+  if (slug && manifest.some((c) => c.slug === slug)) {
+    if (city?.info.slug === slug) { closePicker(); document.title = `${city.info.name} · Lidar cities`; }
+    else loadCity(slug, { push });
+  } else {
+    openPicker();
+  }
+}
+
+// ---------------------------------------------------------------- render loop (on demand)
+let needsRender = true;
+function invalidate(shadows = false) {
+  needsRender = true;
+  if (shadows) renderer.shadowMap.needsUpdate = true;
+}
+
+function screenshot() {
+  renderer.render(scene, camera);
+  renderer.domElement.toBlob((blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${city?.info.slug ?? "city"}-lidar-${Date.now()}.png`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+}
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  invalidate();
+});
+controls.addEventListener("change", () => invalidate());
+
+renderer.setAnimationLoop(() => {
+  controls.update(); // drives damping; fires "change" while moving
+  if (needsRender && city) { renderer.render(scene, camera); needsRender = false; }
+});
+
+// ---------------------------------------------------------------- start
+try {
+  manifest = await (await fetch("data/cities.json", { cache: "no-cache" })).json();
+} catch {
+  manifest = [];
+}
+route({ push: false });
+
+window.__viewer = { gui, params, updateSun, setView, invalidate, renderer, scene, camera, loadCity, openPicker,
+  get city() { return city; } }; // for scripting/tests

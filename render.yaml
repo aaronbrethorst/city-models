@@ -1,0 +1,17 @@
+# Render Blueprint: the WebGL viewer as a static site.
+# The build step downloads the packaged city data from the GitHub release
+# (see scripts/fetch-web-data.sh); viewer/ is then the whole site.
+services:
+  - type: web
+    name: lidar-cities
+    runtime: static
+    buildCommand: ./scripts/fetch-web-data.sh
+    staticPublishPath: ./viewer
+    envVars:
+      - key: DATA_RELEASE
+        value: data-v1
+    headers:
+      # Heightfields only change with a new data release; let browsers cache them.
+      - path: /data/*
+        name: Cache-Control
+        value: public, max-age=86400
