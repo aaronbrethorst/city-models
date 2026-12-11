@@ -9,6 +9,11 @@ The heightfield becomes a real mesh (one vertex per DSM cell, no displacement
 modifier) on a solid base slab with side walls and a bottom: a closed,
 watertight carved block. 1 Blender unit = 1 meter, centered on the origin,
 +Y = north, lowest DSM point at z = 0.
+
+If classify.py has run, the surface classes become a "surface" color
+attribute (water / road / bridge tints, white elsewhere) that the material
+multiplies into the base color. Pass --no-tint for the plain model. Roads come
+from OpenStreetMap: credit "(c) OpenStreetMap contributors" with renders.
 """
 
 import argparse
@@ -30,6 +35,9 @@ BASE_THICKNESS = 30.0         # slab depth below the lowest point, in meters
 MATERIAL_COLOR = (0.86, 0.85, 0.82, 1.0)  # matte off-white (linear RGB)
 SUN_AZIMUTH_DEG = None        # light comes FROM here (deg from N); None = camera direction + 75
 SUN_ELEVATION_DEG = 32.0
+# Surface tints (sRGB hex, multiplied into MATERIAL_COLOR); same as the viewer.
+# Codes match config.SURFACE_*: 1 water, 2 road, 3 bridge deck.
+SURFACE_TINTS = {1: "#7fa6d6", 2: "#8a8b90", 3: "#a7a39b"}
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -46,6 +54,7 @@ def parse_args():
     ap.add_argument("--blend", default=None, help="output .blend (default out/<city>_lidar_city_<res>.blend)")
     ap.add_argument("--render", default=None, help="also render a preview PNG to this path")
     ap.add_argument("--samples", type=int, default=64)
+    ap.add_argument("--no-tint", action="store_true", help="ignore surface classes (plain matte model)")
     return ap.parse_args(argv)
 
 
@@ -66,6 +75,38 @@ def load_heightfield(slug, res):
     z = np.load(os.path.join(DATA, slug, f"heightfield_{tag(res)}.npy")).astype(np.float64)
     meta = json.load(open(os.path.join(DATA, slug, f"heightfield_{tag(res)}.json")))
     return z, meta
+
+
+def load_classes(slug, res, shape):
+    path = os.path.join(DATA, slug, f"classes_{tag(res)}.npy")
+    if not os.path.exists(path):
+        return None
+    c = np.load(path)
+    return c if c.shape == shape else None
+
+
+def srgb_to_linear(hex_color):
+    c = np.array([int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5)])
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def add_surface_colors(me, classes):
+    """'surface' color per face corner: the class tint on the top grid's quads,
+    white on the walls and bottom (per-vertex colors would bleed the top edge's
+    tint down the walls). Top quads come first in the loop order (build_mesh)."""
+    lut = np.ones((256, 4), np.float32)
+    for code, hex_color in SURFACE_TINTS.items():
+        lut[code, :3] = srgb_to_linear(hex_color)
+    h, w = classes.shape
+    n_top_loops = (h - 1) * (w - 1) * 4
+    vidx = np.empty(len(me.loops), np.int32)
+    me.loops.foreach_get("vertex_index", vidx)
+    cols = np.ones((len(me.loops), 4), np.float32)
+    cols[:n_top_loops] = lut[classes.ravel()[vidx[:n_top_loops]]]
+    attr = me.color_attributes.new("surface", "BYTE_COLOR", "CORNER")
+    attr.data.foreach_set("color", cols.ravel())
+    me.color_attributes.active_color = attr
+    me.color_attributes.render_color_index = me.color_attributes.active_color_index
 
 
 def perimeter_indices(h, w):
@@ -129,12 +170,26 @@ def build_mesh(z, res, exaggeration, base_thickness, name="LidarCity"):
     return obj, zmin, float(top_z.max())
 
 
-def make_material():
+def make_material(tinted=False):
     mat = bpy.data.materials.new("MatteOffWhite")
     if mat.node_tree is None:  # node trees are always on in Blender 5+
         mat.use_nodes = True
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    bsdf = nodes.get("Principled BSDF")
     bsdf.inputs["Base Color"].default_value = MATERIAL_COLOR
+    if tinted:
+        # Base color x "surface" color attribute (white = untinted).
+        attr = nodes.new("ShaderNodeVertexColor")
+        attr.layer_name = "surface"
+        attr.location = (-600, 300)
+        mix = nodes.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        mix.blend_type = "MULTIPLY"
+        mix.location = (-300, 300)
+        mix.inputs["Factor"].default_value = 1.0
+        mix.inputs[6].default_value = MATERIAL_COLOR  # A
+        links.new(attr.outputs["Color"], mix.inputs[7])  # B
+        links.new(mix.outputs[2], bsdf.inputs["Base Color"])
     bsdf.inputs["Roughness"].default_value = 0.9
     for key in ("Specular IOR Level", "Specular"):
         if key in bsdf.inputs:
@@ -235,12 +290,19 @@ def main():
 
     name = city["name"].replace(" ", "") + "LidarCity"
     obj, zmin, ztop = build_mesh(z, args.res, args.exaggeration, args.base, name=name)
-    obj.data.materials.append(make_material())
+    classes = None if args.no_tint else load_classes(args.city, args.res, z.shape)
+    if classes is not None:
+        add_surface_colors(obj.data, classes)
+        print("surface tints: " + ", ".join(f"{k} {(classes == c).mean():.1%}" for c, k in
+                                            ((1, "water"), (2, "road"), (3, "bridge"))))
+    obj.data.materials.append(make_material(tinted=classes is not None))
     obj["source"] = (f"USGS 3DEP {extent.get('survey', {}).get('project', city['ept'])} "
                      f"(EPT {city['ept']}), {meta['srs']}")
     obj["utm_origin_nw"] = meta["origin_utm"]
     obj["z_offset_m"] = zmin
     obj["vertical_exaggeration"] = args.exaggeration
+    if classes is not None:
+        obj["surface_credit"] = "Water: lidar. Roads: (c) OpenStreetMap contributors (ODbL)."
     print(f"mesh: {len(obj.data.vertices):,} verts, {len(obj.data.polygons):,} faces "
           f"({time.time() - t0:.1f}s)")
 

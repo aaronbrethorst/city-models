@@ -5,6 +5,9 @@
 //
 // URL: ?city=<slug> opens a city directly; add &res=0.5 for the 0.5 m grid
 // (4x the triangles; needs a strong GPU).
+//
+// Cities exported with surface classes (classes_<res>.bin: water from the lidar,
+// roads from OpenStreetMap, bridge decks from both) get tinted vertex colors.
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -42,6 +45,7 @@ const params = {
   color: "#efeeea", roughness: 0.9, exaggeration: 1.0,
   realSun: false, azimuth: 290, elevation: 32, date: "", hour: 15.5,
   sunIntensity: 3.6, ambient: 1.0, shadowSoftness: 2,
+  tint: true, waterTint: "#7fa6d6", roadTint: "#8a8b90", bridgeTint: "#a7a39b",
 };
 
 const material = new THREE.MeshStandardMaterial({
@@ -49,6 +53,10 @@ const material = new THREE.MeshStandardMaterial({
 });
 const wallMaterial = material.clone();
 wallMaterial.side = THREE.DoubleSide;
+// The top surface gets its own material so only it uses vertex colors (the
+// tints multiply the model color; untinted cells are white = no change).
+const terrainMaterial = material.clone();
+const allMaterials = [material, wallMaterial, terrainMaterial];
 
 // "Table" under the block that only shows the block's shadow.
 const table = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
@@ -97,6 +105,33 @@ async function fetchWithProgress(url, label) {
   const buf = new Uint8Array(got);
   for (let i = 0, off = 0; i < chunks.length; off += chunks[i].length, i++) buf.set(chunks[i], off);
   return buf.buffer;
+}
+
+// Per-vertex tint from the surface class grid (codes from city.json "surfaces").
+function surfaceColors(c) {
+  const codes = c.info.surfaces.codes;
+  const lut = new Float32Array(256 * 3).fill(1);
+  const put = (code, hex) => { const col = new THREE.Color(hex); lut.set([col.r, col.g, col.b], code * 3); };
+  put(codes.water, params.waterTint);
+  put(codes.road, params.roadTint);
+  put(codes.bridge, params.bridgeTint);
+  const out = new Float32Array(c.W * c.H * 3);
+  for (let i = 0; i < c.classes.length; i++) {
+    const k = c.classes[i] * 3;
+    out[i * 3] = lut[k]; out[i * 3 + 1] = lut[k + 1]; out[i * 3 + 2] = lut[k + 2];
+  }
+  return out;
+}
+
+function applyTint() {
+  if (!city) return;
+  const g = city.meshes.terrain.geometry;
+  const on = params.tint && !!city.classes;
+  if (on) g.setAttribute("color", new THREE.BufferAttribute(surfaceColors(city), 3));
+  else g.deleteAttribute("color");
+  if (terrainMaterial.vertexColors !== on) { terrainMaterial.vertexColors = on; terrainMaterial.needsUpdate = true; }
+  updateHud();
+  invalidate();
 }
 
 function buildTerrain(c) {
@@ -173,13 +208,22 @@ async function loadCity(slug, { push = true } = {}) {
   const res = wantFine && (info.resolutions ?? []).includes("0p5m") ? "0p5m" : "1m";
 
   setStatus(`Loading ${info.name}…`);
-  let meta, heights;
+  let meta, heights, classes = null;
   try {
     meta = await (await fetch(`data/${slug}/height_${res}.json`)).json();
     heights = new Uint16Array(await fetchWithProgress(`data/${slug}/height_${res}.bin`, `Loading ${info.name}…`));
   } catch (err) {
     setStatus(`Couldn't load ${info.name}: ${err.message}`);
     return;
+  }
+  if (info.surfaces) {
+    try { // optional: without it the model is simply untinted
+      classes = new Uint8Array(await fetchWithProgress(`data/${slug}/classes_${res}.bin`, `Loading ${info.name} surfaces…`));
+      if (classes.length !== meta.width * meta.height) throw new Error(`size ${classes.length}`);
+    } catch (err) {
+      console.warn(`surface classes for ${slug} unavailable: ${err.message}`);
+      classes = null;
+    }
   }
   if (token !== loadToken) return; // user picked another city meanwhile
 
@@ -188,11 +232,11 @@ async function loadCity(slug, { push = true } = {}) {
   disposeCity();
 
   const W = meta.width, H = meta.height, R = meta.resolution_m;
-  const c = { info, meta, heights, W, H, R, S: meta.scale_m,
+  const c = { info, meta, heights, classes, W, H, R, S: meta.scale_m,
     widthM: (W - 1) * R, depthM: (H - 1) * R, perimeter: perimeterOf(W, H), meshes: {} };
   c.span = Math.max(c.widthM, c.depthM);
 
-  const terrain = new THREE.Mesh(buildTerrain(c), material);
+  const terrain = new THREE.Mesh(buildTerrain(c), terrainMaterial);
   terrain.castShadow = terrain.receiveShadow = true;
   terrain.scale.y = params.exaggeration;
   const walls = new THREE.Mesh(buildWalls(c, params.exaggeration), wallMaterial);
@@ -219,7 +263,9 @@ async function loadCity(slug, { push = true } = {}) {
   $("back").style.display = "flex";
   gui.title(`${info.name}: ${info.area}`);
   cRealSun.name(`Real ${info.name} sun`);
+  fSurfaces.show(!!classes);
   gui.show();
+  applyTint();
   setView("hero");
   updateSun();
   setStatus("");
@@ -298,11 +344,18 @@ function updateSun() {
   sun.intensity = params.sunIntensity * daylight;
   hemi.intensity = params.ambient * (0.35 + 0.65 * daylight);
 
-  const when = params.realSun ? `${params.date} ${fmtHour(params.hour)} ${info.name} time · ` : "";
-  hudEl.innerHTML = `${when}sun <b>${azimuth.toFixed(0)}°</b> az, <b>${elevation.toFixed(0)}°</b> el` +
-    (elevation < 0 ? " (below horizon)" : "") +
-    `<br>USGS 3DEP ${info.survey.project} · ${city.R} m grid`;
+  city.sunLine = (params.realSun ? `${params.date} ${fmtHour(params.hour)} ${info.name} time · ` : "") +
+    `sun <b>${azimuth.toFixed(0)}°</b> az, <b>${elevation.toFixed(0)}°</b> el` +
+    (elevation < 0 ? " (below horizon)" : "");
+  updateHud();
   invalidate(true);
+}
+
+function updateHud() {
+  if (!city) return;
+  const roads = params.tint && city.classes && city.info.surfaces?.roads;
+  hudEl.innerHTML = `${city.sunLine ?? ""}<br>USGS 3DEP ${city.info.survey.project} · ${city.R} m grid` +
+    (roads ? ` · roads <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>` : "");
 }
 
 // ---------------------------------------------------------------- views
@@ -345,10 +398,10 @@ function toggleSunMode() {
 
 const fModel = gui.addFolder("Model");
 fModel.addColor(params, "color").name("Color").onChange((v) => {
-  material.color.set(v); wallMaterial.color.set(v); invalidate();
+  allMaterials.forEach((m) => m.color.set(v)); invalidate();
 });
 fModel.add(params, "roughness", 0, 1, 0.01).name("Roughness").onChange((v) => {
-  material.roughness = wallMaterial.roughness = v; invalidate();
+  allMaterials.forEach((m) => { m.roughness = v; }); invalidate();
 });
 fModel.add(params, "exaggeration", 0.5, 4, 0.05).name("Vertical exaggeration").onChange((v) => {
   if (!city) return;
@@ -357,6 +410,12 @@ fModel.add(params, "exaggeration", 0.5, 4, 0.05).name("Vertical exaggeration").o
   city.meshes.walls.geometry = buildWalls(city, v);
   updateSun();
 });
+
+const fSurfaces = gui.addFolder("Surfaces");
+fSurfaces.add(params, "tint").name("Tint water & roads").onChange(applyTint);
+fSurfaces.addColor(params, "waterTint").name("Water").onChange(applyTint);
+fSurfaces.addColor(params, "roadTint").name("Roads").onChange(applyTint);
+fSurfaces.addColor(params, "bridgeTint").name("Bridge decks").onChange(applyTint);
 
 const fView = gui.addFolder("View");
 fView.add({ hero: () => setView("hero") }, "hero").name("Hero");
@@ -462,5 +521,5 @@ try {
 }
 route({ push: false });
 
-window.__viewer = { gui, params, updateSun, setView, invalidate, renderer, scene, camera, loadCity, openPicker,
+window.__viewer = { gui, params, updateSun, applyTint, setView, invalidate, renderer, scene, camera, loadCity, openPicker,
   get city() { return city; } }; // for scripting/tests

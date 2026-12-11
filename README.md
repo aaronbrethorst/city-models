@@ -20,7 +20,7 @@ mise run viewer       # picker + viewer at http://localhost:8765
 One or more cities:
 
 ```sh
-mise run city chicago boston            # fetch -> dsm -> clean -> web for each
+mise run city chicago boston            # fetch -> dsm -> clean -> osm -> classify -> web
 mise run city boston --force --trees    # refetch; keep vegetation
 mise run blender --city chicago --res 0.5 --render out/chicago.png
 ```
@@ -28,12 +28,14 @@ mise run blender --city chicago --res 0.5 --render out/chicago.png
 | Step | Script | Output in `data/<slug>/` (or `viewer/data/<slug>/`, `out/`) |
 |---|---|---|
 | fetch | `fetch_points.py` | `points.laz`: the bbox, without noise, in the local UTM zone. Cached (see below) |
-| dsm | `make_dsm.py` | `dsm_0p5m_raw.tif`, `dsm_1m_raw.tif`, `water_count_*.tif` |
-| clean | `clean_dsm.py` | `dsm_0p5m.tif`, `dsm_1m.tif`, `heightfield_*.npy/.json` |
-| web | `export_web.py` | `viewer/data/<slug>/height_*.bin`, `thumb.png`, `city.json`, plus `viewer/data/cities.json` |
+| dsm | `make_dsm.py` | `dsm_0p5m_raw.tif`, `dsm_1m_raw.tif`; `water_count_*`, `bridge_count_*`, `ground_*.tif` (`--aux-only` rebuilds just these) |
+| clean | `clean_dsm.py` | `dsm_0p5m.tif`, `dsm_1m.tif`, `heightfield_*.npy/.json`, `water_mask_*.npy` |
+| osm | `fetch_osm.py` | `osm_roads.json`: OpenStreetMap roads for the bbox from Overpass. Cached |
+| classify | `classify.py` | `classes_*.npy`: per-cell surface class (ground, water, road, bridge deck) |
+| web | `export_web.py` | `viewer/data/<slug>/height_*.bin`, `classes_*.bin`, `thumb.png`, `city.json`, plus `viewer/data/cities.json` |
 | blender | `build_city.py` | `out/<slug>_lidar_city_1m.blend` |
 
-`pipeline.py` runs fetch → dsm → clean → web, each step in its own process with
+`pipeline.py` runs fetch → dsm → clean → osm → classify → web, each step in its own process with
 one retry, and writes a log to `data/<slug>/pipeline.log`.
 
 ## Cities
@@ -109,6 +111,20 @@ refetches automatically when any of them changes. `--force` refetches regardless
 - **Despeckle:** a cell is replaced by its 3×3 median only if at least 7 of its
   8 neighbors differ from it by more than 1 m. This removes 1–2 px spikes and
   pits, and leaves building edges and corners unrounded.
+- **Surface classes:** `classify.py` tints the model, with one class per cell:
+  - Water is the lidar water mask that `clean_dsm.py` flattens.
+  - Roads are OpenStreetMap `highway=*` lines. Each is widened to its `width`
+    tag, or to its lane count × 3.4 m, or to a default for its road type
+    (`ROAD_WIDTH_M` in `config.py`).
+  - A road cell is only painted where the surface is within 2.5 m of bare
+    ground (the mean of the class‑2 points, interpolated under buildings). So
+    roofs over a street, overpass decks, and the street under an overpass stay
+    untinted.
+  - Tunnels, covered ways, parking aisles and pedestrian areas are skipped.
+  - Bridge decks are cells with lidar class‑17 points, plus OSM ways tagged
+    `bridge=*`.
+  - OSM roads are usually within 1–3 m of the lidar, so their edges are a
+    little soft.
 
 ## Blender scene
 
@@ -120,6 +136,10 @@ refetches automatically when any of them changes. `--force` refetches regardless
 - Seattle at 1 m is 2.9 M vertices and a 75 MB `.blend`; at 0.5 m it's
   11.6 M vertices and 313 MB. Both build in a few seconds.
 - Material: matte off-white Principled. `MATERIAL_COLOR` holds linear RGB.
+  When `classes_*.npy` exists, the top surface gets a `surface` color
+  attribute (water, road and bridge tints; white elsewhere), which the material
+  multiplies into the base color. `--no-tint` builds the plain model, and the
+  tints are in `SURFACE_TINTS`.
 - Lighting: a sun at 32°, set 75° clockwise of the hero camera's direction,
   plus a soft gray world.
 - Cameras: a hero camera looking from the city's `view_from` direction, and
@@ -147,6 +167,9 @@ loaded from jsDelivr, no build step).
   a date and local time. The solar position uses the city's center and its
   time zone, including daylight saving time.
 - **Model:** color picker, roughness, and vertical exaggeration from 0.5× to 4×.
+- **Surfaces:** water, roads and bridge decks are tinted, with a toggle and a
+  color for each. The grid is `classes_<res>.bin`, 1 byte per cell. Without
+  it, a city simply loads untinted.
 - **Screenshot:** *Save screenshot* downloads a PNG.
 - **Performance:** shadows (an 8192² map where the GPU allows it) re-render
   only when the sun or the exaggeration changes, and frames render only while
@@ -166,10 +189,11 @@ downloads it at build time:
    `mise run package` writes `dist/viewer-data.zip` (about 50 MB for 12
    cities). `python package_web.py --res 1 0.5` also includes the 0.5 m grids;
    without them, `&res=0.5` falls back to 1 m.
-2. Publish the zip: `gh release create data-v1 dist/viewer-data.zip`. For a new
-   data version, use a new tag (for example `data-v2`) and point the hosts at it.
+2. Publish the zip: `gh release create data-v2 dist/viewer-data.zip`. For a new
+   data version, use a new tag (for example `data-v3`) and point the hosts at
+   it. `data-v1` has no surface classes; `data-v2` adds them.
 3. Deploy. Both hosts run `scripts/fetch-web-data.sh`, which downloads the zip
-   for `DATA_RELEASE` (default `data-v1`) and unpacks it into `viewer/`:
+   for `DATA_RELEASE` (default `data-v2`) and unpacks it into `viewer/`:
    - **GitHub Pages:** `.github/workflows/pages.yml` runs on pushes to `main`
      that touch `viewer/`, or on demand, where you can enter a different tag.
      It needs Settings → Pages → Source set to "GitHub Actions".
@@ -180,3 +204,11 @@ downloads it at build time:
 
 `mise run site` repeats a host's build locally: it fetches the published
 release into `viewer/data` and serves it.
+
+## Credits
+
+- Lidar: USGS 3D Elevation Program, public domain.
+- Roads: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+  available under the Open Database License (ODbL). The viewer shows this
+  credit whenever road tints are on. Include it with any render or image that
+  shows tinted roads.

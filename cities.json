@@ -34,5 +34,6 @@
    "tz": "America/New_York", "view_from": 250},
   {"slug": "charlotte", "name": "Charlotte", "area": "Uptown", "state": "NC",
    "bbox": [-80.853, 35.220, -80.833, 35.235], "ept": "USGS_LPC_NC_Phase4_Mecklenburg_2016_LAS_2019",
-   "tz": "America/New_York", "view_from": 200}
+   "tz": "America/New_York", "view_from": 200,
+   "class_aliases": {"13": 2, "14": 17}}
 ]
