@@ -77,17 +77,25 @@ let loadToken = 0;
 async function fetchWithProgress(url, label) {
   const resp = await fetch(url);
   if (!resp.ok) throw new Error(`${url}: HTTP ${resp.status}`);
-  const total = +resp.headers.get("Content-Length") || 0;
-  if (!total || !resp.body) return resp.arrayBuffer();
-  const buf = new Uint8Array(total);
+  if (!resp.body) return resp.arrayBuffer();
+  // Content-Length is the size on the wire. Hosts like GitHub Pages gzip the
+  // .bin files, so the decoded stream is larger: never size a buffer from it.
+  // Use it only for an approximate progress readout.
+  const wire = +resp.headers.get("Content-Length") || 0;
+  const gzipped = /gzip|br|deflate|zstd/i.test(resp.headers.get("Content-Encoding") || "");
+  const chunks = [];
+  let got = 0;
   const reader = resp.body.getReader();
-  for (let got = 0; ;) {
+  for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    buf.set(value, got);
+    chunks.push(value);
     got += value.length;
-    setStatus(`${label} ${Math.round((got / total) * 100)}%`);
+    if (wire && !gzipped) setStatus(`${label} ${Math.min(99, Math.round((got / wire) * 100))}%`);
+    else setStatus(`${label} ${(got / 1e6).toFixed(1)} MB`);
   }
+  const buf = new Uint8Array(got);
+  for (let i = 0, off = 0; i < chunks.length; off += chunks[i].length, i++) buf.set(chunks[i], off);
   return buf.buffer;
 }
 
