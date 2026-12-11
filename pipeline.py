@@ -1,4 +1,5 @@
-"""Run the whole pipeline (fetch -> dsm -> clean -> web) for one or more cities.
+"""Run the whole pipeline (fetch -> dsm -> clean -> osm -> classify -> web) for one
+or more cities.
 
     python pipeline.py seattle chicago        # specific cities
     python pipeline.py --all -j 3             # every city in cities.json, 3 at a time
@@ -24,6 +25,8 @@ def run_city(slug, force, trees):
         ["fetch_points.py", "--city", slug] + (["--force"] if force else []),
         ["make_dsm.py", "--city", slug] + (["--trees"] if trees else []),
         ["clean_dsm.py", "--city", slug],
+        ["fetch_osm.py", "--city", slug],
+        ["classify.py", "--city", slug],
         ["export_web.py", "--city", slug],
     ]
     t0 = time.time()

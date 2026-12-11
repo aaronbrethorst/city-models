@@ -3,7 +3,9 @@ refresh the picker manifest.
 
 Writes viewer/data/<slug>/height_<res>.bin (uint16 LE, row 0 = north,
 value * scale_m = meters above the lowest point) + .json, a hillshade
-thumbnail viewer/data/<slug>/thumb.png, and viewer/data/cities.json listing
+thumbnail viewer/data/<slug>/thumb.png, the surface classes
+viewer/data/<slug>/classes_<res>.bin (uint8 per cell, codes in config.SURFACE_*)
+when classify.py has run, and viewer/data/cities.json listing
 every exported city in cities.json order.
 
     python export_web.py --city seattle
@@ -50,6 +52,7 @@ def export_city(city):
     out = OUT / city.slug
     out.mkdir(parents=True, exist_ok=True)
     extent = json.loads(city.extent_json.read_text())
+    has_classes = all(city.classes_npy(r).exists() for r in C.RESOLUTIONS)
     for res in C.RESOLUTIONS:
         z = np.load(city.heightfield_npy(res)).astype(np.float64)
         meta = json.loads(city.heightfield_json(res).read_text())
@@ -58,6 +61,13 @@ def export_city(city):
         scale = max(0.01, float(rel.max()) / 65535)  # 1 cm steps unless relief > 655 m
         q = np.round(rel / scale).astype("<u2")
         q.tofile(out / f"height_{C.tag(res)}.bin")
+        cls_path = out / f"classes_{C.tag(res)}.bin"
+        if has_classes:
+            cls = np.load(city.classes_npy(res)).astype(np.uint8)
+            assert cls.shape == z.shape, (cls.shape, z.shape)
+            cls.tofile(cls_path)
+        else:
+            cls_path.unlink(missing_ok=True)
         (out / f"height_{C.tag(res)}.json").write_text(json.dumps({
             "width": int(z.shape[1]), "height": int(z.shape[0]), "resolution_m": res,
             "scale_m": scale, "z_min_m": zmin, "relief_m": float(rel.max()),
@@ -76,7 +86,19 @@ def export_city(city):
         "survey": extent.get("survey", {"ept": city.ept, "project": city.ept}),
         "points": extent.get("points"), **summary,
         "resolutions": [C.tag(r) for r in C.RESOLUTIONS],
+        **({"surfaces": surfaces_info(city)} if has_classes else {}),
     }, indent=2))
+
+
+def surfaces_info(city):
+    """What the viewer needs to label the tints (and credit OSM if it was used)."""
+    info = {"codes": {"ground": C.SURFACE_GROUND, "water": C.SURFACE_WATER,
+                      "road": C.SURFACE_ROAD, "bridge": C.SURFACE_BRIDGE}}
+    if city.osm_json.exists():
+        osm = json.loads(city.osm_json.read_text())
+        info["roads"] = {"source": "OpenStreetMap", "attribution": "© OpenStreetMap contributors",
+                         "license": "ODbL", "osm_base": osm.get("osm_base")}
+    return info
 
 
 def write_manifest():

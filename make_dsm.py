@@ -1,7 +1,9 @@
 """Step 2: grid the cached points into max-Z DSM GeoTIFFs with PDAL writers.gdal,
-plus a water-point count raster per resolution (used to flatten the bay).
+plus per resolution: a water-point count (to flatten the bay), a bridge-deck
+point count and a bare-ground mean height (both used by classify.py).
 
     python make_dsm.py --city seattle [--trees]
+    python make_dsm.py --city seattle --aux-only   # only the extra rasters
 """
 
 import argparse
@@ -12,8 +14,9 @@ import pdal
 import config as C
 
 
-def class_expression(include_trees: bool) -> str:
+def class_expression(city, include_trees: bool) -> str:
     classes = C.KEEP_CLASSES + (C.VEGETATION_CLASSES if include_trees else ())
+    classes += tuple(int(k) for k, v in city.class_aliases.items() if v in classes)
     keep = " || ".join(f"Classification == {c}" for c in classes)
     expr = f"({keep})"
     if not include_trees:
@@ -22,8 +25,8 @@ def class_expression(include_trees: bool) -> str:
     return expr
 
 
-def gdal_writer(path, res, ext, output_type, srs):
-    return {
+def gdal_writer(path, res, ext, output_type, srs, inputs=None):
+    w = {
         "type": "writers.gdal", "filename": str(path), "resolution": res,
         "output_type": output_type, "binmode": True,  # strict per-cell binning
         "window_size": 0,                              # no PDAL hole fill; we do our own
@@ -32,6 +35,9 @@ def gdal_writer(path, res, ext, output_type, srs):
         "override_srs": srs,
         "gdalopts": "COMPRESS=DEFLATE,PREDICTOR=3,TILED=YES",
     }
+    if inputs:
+        w["inputs"] = inputs
+    return w
 
 
 def run(stages, label):
@@ -39,10 +45,52 @@ def run(stages, label):
     print(f"  {label}: {n:,} points")
 
 
+def aux_rasters(city, ext, srs):
+    """Water count, bridge count and ground mean for every resolution, from a
+    single read of the LAZ (tagged branches). A survey with no points of a
+    class makes writers.gdal fail; fall back to one branch at a time then."""
+    jobs = [("water", city.class_test(C.WATER_CLASS), "count", city.water_count),
+            ("bridge", city.class_test(C.BRIDGE_CLASS), "count", city.bridge_count),
+            ("ground", city.class_test(C.GROUND_CLASS), "mean", city.ground)]
+    for _, _, _, path in jobs:
+        for res in C.RESOLUTIONS:
+            path(res).unlink(missing_ok=True)
+
+    def stages(subset):
+        # PDAL only executes what feeds the final stage, so every branch ends in
+        # writers (which pass points through) joined by one filters.merge.
+        st = [{"type": "readers.las", "filename": str(city.points_laz), "tag": "pts"}]
+        leaves = []
+        for name, test, kind, path in subset:
+            st.append({"type": "filters.expression", "expression": test,
+                       "inputs": ["pts"], "tag": name})
+            for res in C.RESOLUTIONS:
+                w = gdal_writer(path(res), res, ext, kind, srs, [name])
+                w["tag"] = f"{name}_{C.tag(res)}"
+                leaves.append(w["tag"])
+                st.append(w)
+        st.append({"type": "filters.merge", "inputs": leaves})
+        return st
+
+    try:
+        run(stages(jobs), "water/bridge/ground rasters")
+        return
+    except RuntimeError as exc:
+        print(f"  combined aux pass failed ({exc}); retrying per class")
+    for job in jobs:
+        for res in C.RESOLUTIONS:
+            job[3](res).unlink(missing_ok=True)
+        try:
+            run(stages([job]), f"{job[0]} rasters")
+        except RuntimeError as exc:
+            print(f"  no {job[0]}-class points ({exc})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     C.city_arg(ap)
     ap.add_argument("--trees", action="store_true", help="include vegetation (all class-1 returns)")
+    ap.add_argument("--aux-only", action="store_true", help="only rebuild the water/bridge/ground rasters")
     args = ap.parse_args()
     include_trees = args.trees or C.INCLUDE_TREES
 
@@ -50,19 +98,14 @@ def main():
     extent = json.loads(city.extent_json.read_text())
     ext, srs = extent["utm_extent"], extent["srs"]
     reader = {"type": "readers.las", "filename": str(city.points_laz)}
-    expr = class_expression(include_trees)
-    print(f"{city.slug}: class filter: {expr}")
+    expr = class_expression(city, include_trees)
 
-    for res in C.RESOLUTIONS:
-        print(f"{res} m:")
-        run([reader, {"type": "filters.expression", "expression": expr},
-             gdal_writer(city.dsm_raw(res), res, ext, "max", srs)], f"DSM -> {city.dsm_raw(res).name}")
-        city.water_count(res).unlink(missing_ok=True)
-        try:
-            run([reader, {"type": "filters.expression", "expression": f"Classification == {C.WATER_CLASS}"},
-                 gdal_writer(city.water_count(res), res, ext, "count", srs)], f"water -> {city.water_count(res).name}")
-        except RuntimeError as exc:  # survey has no class-9 points
-            print(f"  no water-class points ({exc}); water level will come from ground")
+    if not args.aux_only:
+        print(f"{city.slug}: class filter: {expr}")
+        for res in C.RESOLUTIONS:
+            run([reader, {"type": "filters.expression", "expression": expr},
+                 gdal_writer(city.dsm_raw(res), res, ext, "max", srs)], f"DSM -> {city.dsm_raw(res).name}")
+    aux_rasters(city, ext, srs)
 
 
 if __name__ == "__main__":

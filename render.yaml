@@ -9,7 +9,7 @@ services:
     staticPublishPath: ./viewer
     envVars:
       - key: DATA_RELEASE
-        value: data-v1
+        value: data-v2
     headers:
       # Heightfields only change with a new data release; let browsers cache them.
       - path: /data/*

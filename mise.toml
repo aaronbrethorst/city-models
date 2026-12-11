@@ -33,6 +33,14 @@ run = "uv run python clean_dsm.py"
 description = "Build a Blender scene headless: mise run blender --city <slug> [--res 0.5] [--render out/x.png]"
 run = "/Applications/Blender.app/Contents/MacOS/Blender -b -P build_city.py --"
 
+[tasks.osm]
+description = "Fetch OpenStreetMap roads + water (cached): mise run osm --city <slug>"
+run = "uv run python fetch_osm.py"
+
+[tasks.classify]
+description = "Surface classes (water/road/bridge) for tinting: mise run classify --city <slug>"
+run = "uv run python classify.py"
+
 [tasks.web]
 description = "Pack a city for the WebGL viewer: mise run web --city <slug>"
 run = "uv run python export_web.py"

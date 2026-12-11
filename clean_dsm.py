@@ -1,5 +1,6 @@
 """Step 3: fill holes, flatten Elliott Bay, kill speckle, and export the
-heightfield for Blender (.npy + .json) alongside a cleaned GeoTIFF.
+heightfield for Blender (.npy + .json) alongside a cleaned GeoTIFF and the
+water mask (water_mask_<res>.npy).
 
     python clean_dsm.py --city seattle
 """
@@ -26,7 +27,7 @@ def water_level(dsm, valid, wcount):
 
 def water_mask(dsm, valid, wcount, level, res):
     near = valid & (np.abs(dsm - level) < C.WATER_TOLERANCE_M)
-    water = near & (wcount > 0)
+    water = valid & (wcount > 0) & (np.abs(dsm - level) < C.WATER_POINT_TOLERANCE_M)
 
     holes, n = ndimage.label(~valid)
     if n:
@@ -111,6 +112,7 @@ def process(city, res):
         dst.write(clean, 1)
 
     np.save(city.heightfield_npy(res), clean)
+    np.save(city.water_mask(res), water)  # for classify.py (surface tints)
     city.heightfield_json(res).write_text(json.dumps({
         "resolution_m": res, "width": clean.shape[1], "height": clean.shape[0],
         "origin_utm": [transform.c, transform.f], "srs": str(profile["crs"]),

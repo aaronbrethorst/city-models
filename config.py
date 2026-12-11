@@ -26,7 +26,9 @@ NOISE_CLASSES = (7, 18)
 KEEP_CLASSES = (1, 2, 6, 9, 17, 20)
 VEGETATION_CLASSES = (3, 4, 5)
 UNCLASSIFIED = 1
+GROUND_CLASS = 2
 WATER_CLASS = 9
+BRIDGE_CLASS = 17
 INCLUDE_TREES = False
 
 # Default EPT octree resolution cap (EPSG:3857 units, so ~0.2 m on the ground at
@@ -41,9 +43,28 @@ SMALL_HOLE_SEARCH_M = 6.0     # IDW fill reaches this far for small holes
 LARGE_HOLE_AREA_M2 = 400.0    # no-data blobs larger than this are treated as water
                               # when they touch the edge or sit at water level
 WATER_TOLERANCE_M = 1.5       # "at water level" tolerance
+WATER_POINT_TOLERANCE_M = 2.5 # looser, for cells that hold water-class points
+                              # (Portland's river returns sit at two levels 1.6 m apart)
 LOW_OUTLIER_M = 10.0          # cells this far below the 0.5th percentile are dropped
 MEDIAN_SIZE = 3               # median window (cells)
 MEDIAN_THRESHOLD_M = 1.0      # only replace cells that differ from the median by more
+
+# Surface classes (classify.py -> classes_<res>.npy, uint8 per DSM cell). The
+# viewer and Blender tint each class; 0 keeps the plain model color.
+SURFACE_GROUND, SURFACE_WATER, SURFACE_ROAD, SURFACE_BRIDGE = 0, 1, 2, 3
+
+# Roads come from OpenStreetMap (fetch_osm.py). Full paved width in meters per
+# highway=* type when the way has no width/lanes tag; other types are skipped.
+ROAD_WIDTH_M = {
+    "motorway": 14, "trunk": 12, "primary": 12, "secondary": 10, "tertiary": 9,
+    "motorway_link": 7, "trunk_link": 7, "primary_link": 7, "secondary_link": 7, "tertiary_link": 7,
+    "residential": 7, "unclassified": 7, "living_street": 6, "pedestrian": 6, "busway": 6,
+    "service": 4.5,
+}
+LANE_WIDTH_M = 3.4
+MAX_LIDAR_BRIDGE_SHARE = 0.15  # more class-17 coverage than this means the survey uses 17 for something else
+ROAD_MAX_ABOVE_GROUND_M = 2.5  # paint a road cell only if the surface is this close to bare ground
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 
 
 def tag(res: float) -> str:
@@ -61,7 +82,17 @@ class City:
     tz: str
     view_from: float = 215.0
     ept_resolution: float | None = None
+    # Survey-specific classes read as standard ones, e.g. Mecklenburg 2016 puts
+    # road surfaces in 13 and overpass decks in 14: {"13": 2, "14": 17}.
+    class_aliases: dict = field(default_factory=dict)
     extra: dict = field(default_factory=dict)
+
+    def classes_for(self, standard: int) -> tuple:
+        """The survey classes that mean `standard` (itself plus any aliases)."""
+        return (standard,) + tuple(int(k) for k, v in self.class_aliases.items() if v == standard)
+
+    def class_test(self, standard: int) -> str:
+        return " || ".join(f"Classification == {c}" for c in self.classes_for(standard))
 
     @property
     def ept_url(self) -> str:
@@ -95,6 +126,26 @@ class City:
 
     def water_count(self, res):
         return self.dir / f"water_count_{tag(res)}.tif"
+
+    def bridge_count(self, res):
+        return self.dir / f"bridge_count_{tag(res)}.tif"
+
+    def ground(self, res):
+        return self.dir / f"ground_{tag(res)}.tif"
+
+    def water_mask(self, res):
+        return self.dir / f"water_mask_{tag(res)}.npy"
+
+    def classes_npy(self, res):
+        return self.dir / f"classes_{tag(res)}.npy"
+
+    @property
+    def osm_json(self) -> Path:
+        return self.dir / "osm_roads.json"
+
+    @property
+    def osm_water_json(self) -> Path:
+        return self.dir / "osm_water.json"
 
     def dsm_clean(self, res):
         return self.dir / f"dsm_{tag(res)}.tif"

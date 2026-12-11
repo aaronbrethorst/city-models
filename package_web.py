@@ -38,6 +38,8 @@ def main():
             for t in city["resolutions"]:
                 z.write(SRC / slug / f"height_{t}.json", f"data/{slug}/height_{t}.json", zipfile.ZIP_DEFLATED)
                 z.write(SRC / slug / f"height_{t}.bin", f"data/{slug}/height_{t}.bin", zipfile.ZIP_DEFLATED, 9)
+                if city.get("surfaces"):
+                    z.write(SRC / slug / f"classes_{t}.bin", f"data/{slug}/classes_{t}.bin", zipfile.ZIP_DEFLATED, 9)
             manifest[i] = city
         z.writestr("data/cities.json", json.dumps(manifest, indent=2))
         total = sum(info.file_size for info in z.infolist())
