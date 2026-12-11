@@ -1,0 +1,53 @@
+[tools]
+python = "3.13"
+uv = "latest"
+
+[env]
+_.python.venv = { path = ".venv", create = false }
+
+[tasks.setup]
+description = "Install native PDAL (Homebrew) and the Python env (uv)"
+run = ["brew list pdal >/dev/null 2>&1 || brew install pdal", "CMAKE_PREFIX_PATH=/opt/homebrew uv sync"]
+
+[tasks.city]
+description = "Whole pipeline for one or more cities: mise run city chicago boston [--force] [--trees]"
+run = "uv run python pipeline.py"
+
+[tasks.cities]
+description = "Whole pipeline for every city in cities.json, 3 at a time"
+run = "uv run python pipeline.py --all -j 3"
+
+[tasks.fetch]
+description = "Download a city's points from EPT (cached LAZ): mise run fetch --city <slug> [--force]"
+run = "uv run python fetch_points.py"
+
+[tasks.dsm]
+description = "Grid max-Z DSMs at 0.5 m and 1 m: mise run dsm --city <slug> [--trees]"
+run = "uv run python make_dsm.py"
+
+[tasks.clean]
+description = "Fill holes, flatten water, despeckle: mise run clean --city <slug>"
+run = "uv run python clean_dsm.py"
+
+[tasks.blender]
+description = "Build a Blender scene headless: mise run blender --city <slug> [--res 0.5] [--render out/x.png]"
+run = "/Applications/Blender.app/Contents/MacOS/Blender -b -P build_city.py --"
+
+[tasks.web]
+description = "Pack a city for the WebGL viewer: mise run web --city <slug>"
+run = "uv run python export_web.py"
+
+[tasks.viewer]
+description = "Serve the WebGL viewer and city picker at http://localhost:8765"
+run = [
+  "uv run python export_web.py --manifest-only",
+  "uv run python -m http.server 8765 --bind 127.0.0.1 -d viewer",
+]
+
+[tasks.package]
+description = "Zip viewer/data (1 m grids) into dist/viewer-data.zip for a GitHub release"
+run = "uv run python package_web.py"
+
+[tasks.site]
+description = "Rebuild viewer/data from the published release (what Pages/Render do), then serve it"
+run = ["./scripts/fetch-web-data.sh", "uv run python -m http.server 8765 --bind 127.0.0.1 -d viewer"]

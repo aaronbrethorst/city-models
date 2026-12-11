@@ -1,0 +1,8 @@
+data/
+.venv/
+__pycache__/
+*.blend1
+out/
+viewer/data/
+.playwright-mcp/
+dist/
