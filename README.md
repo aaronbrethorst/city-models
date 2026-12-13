@@ -146,7 +146,7 @@ refetches automatically when any of them changes. `--force` refetches regardless
   11.6 M vertices and 313 MB. Both build in a few seconds.
 - Material: matte off-white Principled. `MATERIAL_COLOR` holds linear RGB.
   When `classes_*.npy` exists, the top surface gets a `surface` color
-  attribute (water, road and bridge tints; white elsewhere), which the material
+  attribute (water, road, bridge, tree and park tints; white elsewhere), which the material
   multiplies into the base color. `--no-tint` builds the plain model, and the
   tints are in `SURFACE_TINTS`.
 - Lighting: a sun at 32°, set 75° clockwise of the hero camera's direction,
@@ -176,8 +176,8 @@ loaded from jsDelivr, no build step).
   a date and local time. The solar position uses the city's center and its
   time zone, including daylight saving time.
 - **Model:** color picker, roughness, and vertical exaggeration from 0.5× to 4×.
-- **Surfaces:** water, roads and bridge decks are tinted, with a toggle and a
-  color for each. The grid is `classes_<res>.bin`, 1 byte per cell. Without
+- **Surfaces:** water, roads, bridge decks, trees and parks are tinted, with a
+  toggle and a color for each. The grid is `classes_<res>.bin`, 1 byte per cell. Without
   it, a city simply loads untinted.
 - **Screenshot:** *Save screenshot* downloads a PNG.
 - **Performance:** shadows (an 8192² map where the GPU allows it) re-render
@@ -198,11 +198,12 @@ downloads it at build time:
    `mise run package` writes `dist/viewer-data.zip` (about 50 MB for 12
    cities). `python package_web.py --res 1 0.5` also includes the 0.5 m grids;
    without them, `&res=0.5` falls back to 1 m.
-2. Publish the zip: `gh release create data-v2 dist/viewer-data.zip`. For a new
-   data version, use a new tag (for example `data-v3`) and point the hosts at
-   it. `data-v1` has no surface classes; `data-v2` adds them.
+2. Publish the zip: `gh release create data-v3 dist/viewer-data.zip`. For a new
+   data version, use a new tag (for example `data-v4`) and point the hosts at
+   it. `data-v1` has no surface classes; `data-v2` adds them; `data-v3` adds
+   trees and parks.
 3. Deploy. Both hosts run `scripts/fetch-web-data.sh`, which downloads the zip
-   for `DATA_RELEASE` (default `data-v2`) and unpacks it into `viewer/`:
+   for `DATA_RELEASE` (default `data-v3`) and unpacks it into `viewer/`:
    - **GitHub Pages:** `.github/workflows/pages.yml` runs on pushes to `main`
      that touch `viewer/`, or on demand, where you can enter a different tag.
      It needs Settings → Pages → Source set to "GitHub Actions".

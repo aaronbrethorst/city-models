@@ -11,7 +11,7 @@ watertight carved block. 1 Blender unit = 1 meter, centered on the origin,
 +Y = north, lowest DSM point at z = 0.
 
 If classify.py has run, the surface classes become a "surface" color
-attribute (water / road / bridge tints, white elsewhere) that the material
+attribute (water / road / bridge / tree / park tints, white elsewhere) that the material
 multiplies into the base color. Pass --no-tint for the plain model. Roads come
 from OpenStreetMap: credit "(c) OpenStreetMap contributors" with renders.
 """
@@ -36,8 +36,8 @@ MATERIAL_COLOR = (0.86, 0.85, 0.82, 1.0)  # matte off-white (linear RGB)
 SUN_AZIMUTH_DEG = None        # light comes FROM here (deg from N); None = camera direction + 75
 SUN_ELEVATION_DEG = 32.0
 # Surface tints (sRGB hex, multiplied into MATERIAL_COLOR); same as the viewer.
-# Codes match config.SURFACE_*: 1 water, 2 road, 3 bridge deck.
-SURFACE_TINTS = {1: "#7fa6d6", 2: "#8a8b90", 3: "#a7a39b"}
+# Codes match config.SURFACE_*: 1 water, 2 road, 3 bridge deck, 4 tree, 5 park.
+SURFACE_TINTS = {1: "#7fa6d6", 2: "#8a8b90", 3: "#a7a39b", 4: "#8fae7a", 5: "#c6d9ad"}
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -294,7 +294,7 @@ def main():
     if classes is not None:
         add_surface_colors(obj.data, classes)
         print("surface tints: " + ", ".join(f"{k} {(classes == c).mean():.1%}" for c, k in
-                                            ((1, "water"), (2, "road"), (3, "bridge"))))
+                                            ((1, "water"), (2, "road"), (3, "bridge"), (4, "tree"), (5, "park"))))
     obj.data.materials.append(make_material(tinted=classes is not None))
     obj["source"] = (f"USGS 3DEP {extent.get('survey', {}).get('project', city['ept'])} "
                      f"(EPT {city['ept']}), {meta['srs']}")
@@ -302,7 +302,7 @@ def main():
     obj["z_offset_m"] = zmin
     obj["vertical_exaggeration"] = args.exaggeration
     if classes is not None:
-        obj["surface_credit"] = "Water: lidar. Roads: (c) OpenStreetMap contributors (ODbL)."
+        obj["surface_credit"] = "Water, trees: lidar. Roads, parks: (c) OpenStreetMap contributors (ODbL)."
     print(f"mesh: {len(obj.data.vertices):,} verts, {len(obj.data.polygons):,} faces "
           f"({time.time() - t0:.1f}s)")
 

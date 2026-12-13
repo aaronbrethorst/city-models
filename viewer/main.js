@@ -7,7 +7,7 @@
 // (4x the triangles; needs a strong GPU).
 //
 // Cities exported with surface classes (classes_<res>.bin: water from the lidar,
-// roads from OpenStreetMap, bridge decks from both) get tinted vertex colors.
+// roads from OpenStreetMap, bridge decks from both, trees, parks) get tinted vertex colors.
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -53,6 +53,7 @@ const params = {
   sunIntensity: 3.6, ambient: 1.0, shadowSoftness: 2,
   look: new URLSearchParams(location.search).get("look") in LOOKS ? new URLSearchParams(location.search).get("look") : "current",
   tint: true, waterTint: "#7fa6d6", roadTint: "#8a8b90", bridgeTint: "#a7a39b",
+  treeTint: "#8fae7a", parkTint: "#c6d9ad",
 };
 
 const material = new THREE.MeshStandardMaterial({
@@ -132,10 +133,12 @@ async function fetchWithProgress(url, label) {
 function surfaceColors(c) {
   const codes = c.info.surfaces.codes;
   const lut = new Float32Array(256 * 3).fill(1);
-  const put = (code, hex) => { const col = new THREE.Color(hex); lut.set([col.r, col.g, col.b], code * 3); };
+  const put = (code, hex) => { if (code == null) return; const col = new THREE.Color(hex); lut.set([col.r, col.g, col.b], code * 3); };
   put(codes.water, params.waterTint);
   put(codes.road, params.roadTint);
   put(codes.bridge, params.bridgeTint);
+  put(codes.tree, params.treeTint);
+  put(codes.park, params.parkTint);
   const out = new Float32Array(c.W * c.H * 3);
   for (let i = 0; i < c.classes.length; i++) {
     const k = c.classes[i] * 3;
@@ -428,7 +431,7 @@ function updateHud() {
   const look = LOOKS[params.look];
   hudEl.innerHTML = (params.look !== "current" ? `<b>${look.label}</b>: ${look.blurb}<br>` : "") +
     `${city.sunLine ?? ""}<br>USGS 3DEP ${city.info.survey.project} · ${city.R} m grid` +
-    (roads ? ` · roads <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>` : "");
+    (roads ? ` · roads &amp; parks <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>` : "");
 }
 
 // ---------------------------------------------------------------- views
@@ -487,10 +490,12 @@ fModel.add(params, "exaggeration", 0.5, 4, 0.05).name("Vertical exaggeration").o
 });
 
 const fSurfaces = gui.addFolder("Surfaces");
-fSurfaces.add(params, "tint").name("Tint water & roads").onChange(applyTint);
+fSurfaces.add(params, "tint").name("Tint surfaces").onChange(applyTint);
 fSurfaces.addColor(params, "waterTint").name("Water").onChange(applyTint);
 fSurfaces.addColor(params, "roadTint").name("Roads").onChange(applyTint);
 fSurfaces.addColor(params, "bridgeTint").name("Bridge decks").onChange(applyTint);
+fSurfaces.addColor(params, "treeTint").name("Trees").onChange(applyTint);
+fSurfaces.addColor(params, "parkTint").name("Parks").onChange(applyTint);
 
 // Edge lines (looks with `edges`: night, cartographic).
 function applyEdges() {
