@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lidar cities</title>
   <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700&family=IBM+Plex+Mono&display=swap">
   <style>
     :root { --bg: #c9ccd1; --paper: #f1f0ec; --ink: #24262a; --muted: #6b6e74; --line: #d9d8d3; }
     html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden;
@@ -26,34 +29,51 @@
     #back b { font-weight: 600; }
 
     /* ---------------------------------------------------------------- picker */
-    #picker { position: fixed; inset: 0; z-index: 10; overflow-y: auto; display: none;
-      background: rgba(236, 236, 233, .96); backdrop-filter: blur(14px); }
+    #picker { position: fixed; inset: 0; z-index: 1100; /* above lil-gui (1001) */ overflow-y: auto; display: none;
+      background: #f2f2f0; color: #111; font: 16px/1.5 Archivo, "Helvetica Neue", Arial, sans-serif; }
     #picker.open { display: block; animation: fade .18s ease-out; }
     @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
-    .wrap { max-width: 1180px; margin: 0 auto; padding: 56px 28px 64px; }
-    header { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 30px; }
-    h1 { margin: 0; font-size: 34px; font-weight: 650; letter-spacing: -.02em; }
-    header p { margin: 6px 0 0; color: var(--muted); font-size: 14px; max-width: 560px; }
-    #close { border: 0; background: none; font: inherit; color: var(--muted); cursor: pointer; padding: 6px 2px; }
-    #close:hover { color: var(--ink); }
-    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 18px; }
-    .card { all: unset; cursor: pointer; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
-      background: var(--paper); box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 0 0 1px var(--line);
-      transition: transform .14s ease, box-shadow .14s ease; }
-    .card:hover, .card:focus-visible { transform: translateY(-3px);
-      box-shadow: 0 10px 24px rgba(0,0,0,.12), 0 0 0 1px #c7c6c0; }
-    .card:focus-visible { outline: 2px solid #4a7bd0; outline-offset: 2px; }
-    .card.current { box-shadow: 0 0 0 2px var(--ink); }
-    .thumb { aspect-ratio: 1 / 1; background: #ddd center / cover no-repeat; filter: contrast(1.05); }
-    .meta { padding: 12px 14px 14px; display: grid; gap: 3px; }
-    .name { font-size: 16px; font-weight: 620; }
-    .name small { font-weight: 450; color: var(--muted); font-size: 13px; margin-left: 4px; }
-    .area { color: var(--ink); opacity: .8; }
-    .stats { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-    .survey { color: var(--muted); font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
-      margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .empty { color: var(--muted); font-size: 15px; padding: 40px 0; }
-    footer { margin-top: 36px; color: var(--muted); font-size: 12px; }
+    #picker .mono { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; font-size: 13px; }
+
+    .plate { position: relative; background: #111; overflow: hidden; }
+    .plate[hidden] { display: none; }
+    .plate img { display: block; width: 100%; aspect-ratio: 4 / 3; max-height: 50vh; object-fit: cover; background: #c4c4c4; }
+    .plate-cap { box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 20px 24px;
+      background: #111; color: #fff; }
+    .plate-name { font-size: 28px; font-weight: 600; line-height: 1.1; }
+    .plate-area { line-height: 1.4; }
+    .plate-cap .mono { color: #d0d0d0; }
+    .plate-open { margin-top: 10px; align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px;
+      padding: 0 18px; background: #fff; color: #111; font-size: 15px; font-weight: 600; text-decoration: none; }
+    .plate-open:hover { background: #e2e2df; }
+
+    .index { box-sizing: border-box; padding: 48px clamp(20px, 4vw, 56px); display: flex; flex-direction: column; gap: 32px; }
+    .index header { display: flex; align-items: start; justify-content: space-between; gap: 24px; }
+    .index h1 { margin: 0 0 12px; font-size: 22px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; }
+    .index p { margin: 0; max-width: 520px; color: #4a4a4a; text-wrap: pretty; }
+    #close { flex: none; border: 0; background: none; font: inherit; font-size: 14px; color: #111; cursor: pointer;
+      min-height: 44px; padding: 0 4px; }
+    #close:hover { text-decoration: underline; }
+    .rows { display: flex; flex-direction: column; border-top: 1px solid #111; }
+    .row { display: flex; align-items: stretch; border-bottom: 1px solid #c9c9c5; }
+    .row.on { background: #111; color: #fff; }
+    .row-name { all: unset; box-sizing: border-box; cursor: pointer; flex: 1; min-width: 0; display: flex; align-items: center;
+      min-height: 52px; padding: 8px 12px; font-size: clamp(22px, 5vw, 30px); font-weight: 600; line-height: 1.1;
+      letter-spacing: -.02em; }
+    .row-open { flex: none; display: flex; align-items: center; min-width: 44px; padding: 0 12px; font-size: 14px;
+      color: inherit; text-decoration: none; }
+    .row-open:hover { text-decoration: underline; }
+    .row-name:focus-visible, .row-open:focus-visible, .plate-open:focus-visible, #close:focus-visible {
+      outline: 2px solid #1f4fd8; outline-offset: -2px; }
+    .empty { color: #4a4a4a; padding: 40px 0; }
+    .index footer { color: #4a4a4a; font-size: 13px; }
+
+    @media (min-width: 1000px) {
+      #picker.open { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+      .plate { position: sticky; top: 0; height: 100vh; height: 100dvh; background: #c4c4c4; }
+      .plate img { position: absolute; inset: 0; height: 100%; max-height: none; aspect-ratio: auto; }
+      .plate-cap { position: absolute; left: 24px; bottom: 24px; max-width: calc(100% - 48px); }
+    }
   </style>
   <script type="importmap">
     {
@@ -71,18 +91,27 @@
   <button id="back" title="Choose another city"><span class="grid">▦</span> All cities <b id="back-name"></b></button>
 
   <section id="picker" aria-label="Choose a city">
-    <div class="wrap">
+    <div class="plate" id="plate" hidden>
+      <img id="plate-img" alt="">
+      <div class="plate-cap">
+        <div class="plate-name" id="plate-name"></div>
+        <div class="plate-area" id="plate-area"></div>
+        <div class="mono" id="plate-stats"></div>
+        <a class="plate-open" id="plate-open" href="">Open model</a>
+      </div>
+    </div>
+    <div class="index">
       <header>
         <div>
           <h1>Lidar cities</h1>
-          <p>Downtowns carved from USGS 3D Elevation Program point clouds: every building, pier and
-            overpass is a measured laser return. Pick a city to explore.</p>
+          <p>3D models of <span id="city-count">US downtowns</span>, built from USGS lidar surveys.
+            Choose a city to preview it, or use Open to go straight to its model.</p>
         </div>
-        <button id="close" hidden>Close ✕</button>
+        <button id="close" hidden>Close</button>
       </header>
-      <div class="cards" id="cards"></div>
-      <footer>Data: U.S. Geological Survey 3DEP, public domain, via the usgs-lidar-public Entwine
-        Point Tile datasets on AWS.</footer>
+      <div class="rows" id="cities"></div>
+      <footer>Data: USGS 3D Elevation Program, public domain. Loaded from the usgs-lidar-public
+        Entwine Point Tile datasets on AWS.</footer>
     </div>
   </section>
 

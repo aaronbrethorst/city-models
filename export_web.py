@@ -2,8 +2,8 @@
 refresh the picker manifest.
 
 Writes viewer/data/<slug>/height_<res>.bin (uint16 LE, row 0 = north,
-value * scale_m = meters above the lowest point) + .json, a hillshade
-thumbnail viewer/data/<slug>/thumb.png, the surface classes
+value * scale_m = meters above the lowest point) + .json, the hillshades
+viewer/data/<slug>/thumb.png and plate.png (the picker's preview), the surface classes
 viewer/data/<slug>/classes_<res>.bin (uint8 per cell, codes in config.SURFACE_*)
 when classify.py has run, and viewer/data/cities.json listing
 every exported city in cities.json order.
@@ -23,6 +23,7 @@ import config as C
 
 OUT = C.ROOT / "viewer" / "data"
 THUMB_W = 480
+PLATE_W = 1100  # the picker's large preview (every 2 km city halves to about 1000 px)
 
 
 def write_png_gray(path, img):
@@ -34,14 +35,14 @@ def write_png_gray(path, img):
                      + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-def hillshade_thumb(z, res, path):
+def hillshade_png(z, res, path, max_w):
     gy, gx = np.gradient(z, res)
     slope = np.arctan(np.hypot(gx, gy))
     aspect = np.arctan2(-gx, gy)
     az, alt = np.radians(315), np.radians(40)
     shade = np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect)
     shade = np.clip(shade, 0, 1)
-    f = max(1, int(np.ceil(z.shape[1] / THUMB_W)))
+    f = max(1, int(np.ceil(z.shape[1] / max_w)))
     h, w = (z.shape[0] // f) * f, (z.shape[1] // f) * f
     small = shade[:h, :w].reshape(h // f, f, w // f, f).mean(axis=(1, 3))
     img = (60 + small * 195).astype(np.uint8)  # keep shadows soft, like the model
@@ -75,7 +76,8 @@ def export_city(city):
             "srs": meta["srs"], "bbox_lonlat": list(city.bbox),
         }, indent=2))
         if res == 1.0:
-            hillshade_thumb(z, res, out / "thumb.png")
+            hillshade_png(z, res, out / "thumb.png", THUMB_W)
+            hillshade_png(z, res, out / "plate.png", PLATE_W)
             summary = {"width_m": z.shape[1] * res, "depth_m": z.shape[0] * res,
                        "relief_m": round(float(rel.max()), 1)}
         print(f"{city.slug} {res} m: {z.shape[1]}x{z.shape[0]}, {q.nbytes / 1e6:.1f} MB")

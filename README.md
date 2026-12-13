@@ -32,7 +32,7 @@ mise run blender --city chicago --res 0.5 --render out/chicago.png
 | clean | `clean_dsm.py` | `dsm_0p5m.tif`, `dsm_1m.tif`, `heightfield_*.npy/.json`, `water_mask_*.npy` |
 | osm | `fetch_osm.py` | `osm_roads.json`, `osm_water.json`, `osm_green.json`: OpenStreetMap roads, water and green areas for the bbox from Overpass. Cached |
 | classify | `classify.py` | `classes_*.npy`: per-cell surface class (ground, water, road, bridge deck, tree, park) |
-| web | `export_web.py` | `viewer/data/<slug>/height_*.bin`, `classes_*.bin`, `thumb.png`, `city.json`, plus `viewer/data/cities.json` |
+| web | `export_web.py` | `viewer/data/<slug>/height_*.bin`, `classes_*.bin`, `thumb.png`, `plate.png`, `city.json`, plus `viewer/data/cities.json` |
 | blender | `build_city.py` | `out/<slug>_lidar_city_1m.blend` |
 
 `pipeline.py` runs fetch → dsm → clean → osm → classify → web, each step in its own process with
@@ -162,11 +162,13 @@ refetches automatically when any of them changes. `--force` refetches regardless
 `mise run viewer` serves `viewer/`, a static Three.js page (r187 and lil-gui,
 loaded from jsDelivr, no build step).
 
-- **Picker:** the page opens on a card grid of every exported city, each with a
-  hillshade thumbnail, size, relief and survey. Choosing one loads its packed
-  heightfield (16-bit, centimeter steps, about 6 MB at 1 m) and rebuilds the
-  same carved block as Blender. *All cities*, top left, returns to the picker;
-  so do the browser's back button and Esc.
+- **Picker:** the page opens on an alphabetical list of every exported city
+  beside a large hillshade of the selected one, with its area, size, relief and
+  survey. Hovering, focusing or tapping a name previews that city; *Open* on a
+  row, or *Open model* under the preview, loads its packed heightfield (16-bit,
+  centimeter steps, about 6 MB at 1 m) and rebuilds the same carved block as
+  Blender. *All cities*, top left, returns to the picker; so do the browser's
+  back button and Esc.
 - **Links:** `?city=<slug>` opens a city directly. Add `&res=0.5` for the
   0.5 m grid, which has 4× the triangles and needs a strong GPU.
 - **Navigation:** drag to orbit, scroll to zoom, right-drag to pan. Buttons
@@ -198,12 +200,13 @@ downloads it at build time:
    `mise run package` writes `dist/viewer-data.zip` (about 50 MB for 12
    cities). `python package_web.py --res 1 0.5` also includes the 0.5 m grids;
    without them, `&res=0.5` falls back to 1 m.
-2. Publish the zip: `gh release create data-v3 dist/viewer-data.zip`. For a new
-   data version, use a new tag (for example `data-v4`) and point the hosts at
+2. Publish the zip: `gh release create data-v4 dist/viewer-data.zip`. For a new
+   data version, use a new tag (for example `data-v5`) and point the hosts at
    it. `data-v1` has no surface classes; `data-v2` adds them; `data-v3` adds
-   trees and parks.
+   trees and parks; `data-v4` adds `plate.png`, the picker's large preview
+   (without it the picker falls back to `thumb.png`).
 3. Deploy. Both hosts run `scripts/fetch-web-data.sh`, which downloads the zip
-   for `DATA_RELEASE` (default `data-v3`) and unpacks it into `viewer/`:
+   for `DATA_RELEASE` (default `data-v4`) and unpacks it into `viewer/`:
    - **GitHub Pages:** `.github/workflows/pages.yml` runs on pushes to `main`
      that touch `viewer/`, or on demand, where you can enter a different tag.
      It needs Settings → Pages → Source set to "GitHub Actions".
