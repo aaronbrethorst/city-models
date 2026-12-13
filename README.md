@@ -159,8 +159,8 @@ refetches automatically when any of them changes. `--force` refetches regardless
 
 ## WebGL viewer
 
-`mise run viewer` serves `viewer/`, a static Three.js page (r187 and lil-gui,
-loaded from jsDelivr, no build step).
+`mise run viewer` serves `viewer/`, a static Three.js page (r187, loaded from
+jsDelivr, no build step).
 
 - **Picker:** the page opens on an alphabetical list of every exported city
   beside a large hillshade of the selected one, with its area, size, relief and
@@ -177,7 +177,12 @@ loaded from jsDelivr, no build step).
   75° clockwise of its camera direction), or tick *Real \<city\> sun* and pick
   a date and local time. The solar position uses the city's center and its
   time zone, including daylight saving time.
-- **Model:** color picker, roughness, and vertical exaggeration from 0.5× to 4×.
+- **Controls:** a compact panel, top right, with collapsible sections. Below
+  640 px wide it becomes a bottom sheet with one tab per section and
+  touch-sized controls, and the model fills the space above it.
+- **Look:** switches between the flat-tint model and the night, cartographic
+  and realistic-ish material looks.
+- **Model:** color picker, roughness, and vertical scale from 0.5× to 4×.
 - **Surfaces:** water, roads, bridge decks, trees and parks are tinted, with a
   toggle and a color for each. The grid is `classes_<res>.bin`, 1 byte per cell. Without
   it, a city simply loads untinted.
