@@ -27,11 +27,11 @@ const S = (color, o = {}) => ({
 
 export const LOOKS = {
   current: {
-    label: "Current (flat tints)",
+    label: "Flat tints",
     blurb: "Today's viewer: one matte material, with water, roads and bridge decks tinted by color.",
   },
   night: {
-    label: "4 · Night city",
+    label: "Night city",
     blurb: "Dark massing outlined by edge detection, lit windows on every floor, glowing amber streets, near-black water.",
     bg: "#070b16", exposure: 1.25, env: "night", envIntensity: 0.2, sun: 0.05, ambient: 0.15,
     sunColor: "#a9bfff", sky: ["#3a4a7a", "#1a1510"],
@@ -51,7 +51,7 @@ export const LOOKS = {
     },
   },
   map: {
-    label: "5 · Cartographic",
+    label: "Cartographic",
     blurb: "Flat map colors in three-step toon shading, inked outlines from edge detection: pastel roofs, white roads with a casing line, map-blue water.",
     bg: "#f3efe6", exposure: 1.0, toneMapping: "neutral", env: null, sun: 0.8, ambient: 1.5,
     toon: 1, casing: 1, casingColor: "#9a8c74",
@@ -69,7 +69,7 @@ export const LOOKS = {
     },
   },
   real: {
-    label: "6 · Realistic-ish",
+    label: "Realistic-ish",
     blurb: "Concrete and gravel roofs, glass curtain-wall facades, asphalt roads, animated rippling water reflecting the sky.",
     bg: "#b8cbe0", exposure: 1.0, env: "sky", envIntensity: 0.55, sun: 1, ambient: 0.6,
     windows: 2, waves: 1, animated: true,

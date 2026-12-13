@@ -11,7 +11,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import GUI from "lil-gui";
+import { createPanel } from "./panel.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
@@ -22,7 +22,7 @@ import { LOOKS, addSurfaceAttributes, createLookMaterial, setLookUniforms, getEn
 const BASE_THICKNESS = 30; // meters below the lowest point, as in build_city.py
 
 const $ = (id) => document.getElementById(id);
-const statusEl = $("status"), hudEl = $("hud"), pickerEl = $("picker");
+const statusEl = $("status"), hudEl = $("hud"), pickerEl = $("picker"), stageEl = $("stage");
 const setStatus = (t) => { statusEl.textContent = t; statusEl.style.display = t ? "grid" : "none"; };
 
 // ---------------------------------------------------------------- renderer / scene (shared by all cities)
@@ -34,7 +34,7 @@ renderer.toneMappingExposure = 1.45;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false; // static scene: re-render shadows only when something moves
-document.body.appendChild(renderer.domElement);
+stageEl.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#c9ccd1");
@@ -165,7 +165,7 @@ function applyLook() {
   const q = new URLSearchParams(location.search);
   if (proto) q.set("look", params.look); else q.delete("look");
   history.replaceState(history.state, "", q.toString() ? `?${q}` : location.pathname);
-  fSurfaces.show(!proto && !!city?.classes);
+  sSurfaces.show(!proto && !!city?.classes);
   if (!city) return;
   const baseMats = [material, wallMaterial];
   if (proto) {
@@ -186,9 +186,10 @@ function applyLook() {
     if (look.edges) {
       params.edgeColor = look.edges.color; params.edgeStrength = look.edges.strength;
       params.edgeThickness = look.edges.thickness; params.edgeCreases = look.edges.crease > 0;
+      panel.update();
       applyEdges();
     }
-    fEdges.show(!!look.edges);
+    sEdges.show(!!look.edges);
     hudEl.style.color = look.dark ? "#e8e6e0" : "";
   } else {
     city.meshes.terrain.material = terrainMaterial;
@@ -200,7 +201,7 @@ function applyLook() {
     hemi.color.set(DEFAULT_SKY[0]); hemi.groundColor.set(DEFAULT_SKY[1]);
     baseMats.forEach((m) => { m.color.set(params.color); m.roughness = params.roughness; m.metalness = 0; });
     hudEl.style.color = "";
-    fEdges.show(false);
+    sEdges.show(false);
     applyTint();
   }
   updateSun();
@@ -329,14 +330,14 @@ async function loadCity(slug, { push = true } = {}) {
     // Default sun: 75° clockwise of the hero camera direction (raking side light,
     // as in the Seattle render), so every city's hero view starts well lit.
     params.azimuth = ((info.view_from ?? 215) + 75) % 360;
-    gui.controllersRecursive().forEach((ctl) => ctl.updateDisplay());
+    panel.update();
   }
-  $("back-name").textContent = `· ${info.name}`;
   $("back").style.display = "flex";
-  gui.title(`${info.name}: ${info.area}`);
+  panel.title(info.name, info.area);
   cRealSun.name(`Real ${info.name} sun`);
-  fSurfaces.show(!!classes);
-  gui.show();
+  sSurfaces.show(!!classes);
+  panel.show();
+  resize(); // on phones the sheet now takes its share of the screen: size the canvas before framing the view
   applyTint();
   applyLook();
   setView("hero");
@@ -406,7 +407,7 @@ function updateSun() {
     ({ azimuth, elevation } = solarPosition(localTimeToUTC(params.date, params.hour, info.tz), lat, lon));
     params.azimuth = Math.round(azimuth * 10) / 10;
     params.elevation = Math.round(elevation * 10) / 10;
-    gui.controllersRecursive().forEach((c) => c.updateDisplay());
+    cAz.update(); cEl.update();
   }
   const up = Math.max(elevation, -5) * Math.PI / 180, az = azimuth * Math.PI / 180;
   // Direction toward the sun: east = +x, north = -z, up = +y.
@@ -436,6 +437,7 @@ function updateHud() {
 
 // ---------------------------------------------------------------- views
 // Each city's hero view looks from its `view_from` compass direction.
+const FRAMED_ASPECT = 1.25;
 const views = {
   hero(s, vf) {
     camera.position.set(Math.sin(vf) * 1.375 * s, 0.70 * s, -Math.cos(vf) * 1.375 * s);
@@ -450,52 +452,52 @@ const views = {
 function setView(name) {
   if (!city) return;
   views[name](city.span, (city.info.view_from ?? 215) * Math.PI / 180);
+  // The presets fill the width at FRAMED_ASPECT; on narrower (phone) viewports
+  // dolly back by the ratio so the same width stays in frame.
+  const back = Math.max(1, FRAMED_ASPECT / camera.aspect);
+  camera.position.sub(controls.target).multiplyScalar(back).add(controls.target);
   controls.update();
   invalidate();
 }
 
-// ---------------------------------------------------------------- GUI
-const gui = new GUI({ title: "Lidar city" });
-gui.hide();
-gui.add(params, "look", Object.fromEntries(Object.entries(LOOKS).map(([k, v]) => [v.label, k])))
-  .name("Look (prototype)").onChange(applyLook);
-const fSun = gui.addFolder("Sun");
-const cRealSun = fSun.add(params, "realSun").name("Real local sun").onChange(() => { toggleSunMode(); updateSun(); });
-const cDate = fSun.add(params, "date").name("Date (YYYY-MM-DD)").onFinishChange(updateSun);
-const cHour = fSun.add(params, "hour", 0, 24, 0.25).name("Local time (h)").onChange(updateSun);
-const cAz = fSun.add(params, "azimuth", 0, 360, 1).name("Azimuth (from N)").onChange(updateSun);
-const cEl = fSun.add(params, "elevation", 2, 90, 1).name("Elevation").onChange(updateSun);
-fSun.add(params, "sunIntensity", 0, 8, 0.1).name("Sun strength").onChange(updateSun);
-fSun.add(params, "ambient", 0, 3, 0.05).name("Sky fill").onChange(updateSun);
-fSun.add(params, "shadowSoftness", 0, 6, 0.5).name("Shadow blur").onChange((v) => { sun.shadow.radius = v; invalidate(true); });
+// ---------------------------------------------------------------- controls (panel.js)
+const panel = createPanel($("panel"));
+const deg = (v) => `${Math.round(v)}°`;
+const fixed = (n, unit = "") => (v) => v.toFixed(n) + unit;
+
+const sSun = panel.section("Sun");
+const cRealSun = sSun.checkbox(params, "realSun", "Real local sun", { onChange: () => { toggleSunMode(); updateSun(); } });
+const cDate = sSun.date(params, "date", "Date", { onChange: updateSun });
+const cHour = sSun.slider(params, "hour", "Local time", 0, 24, 0.25, { format: fmtHour, onChange: updateSun });
+const cAz = sSun.slider(params, "azimuth", "Azimuth", 0, 360, 1, { format: deg, onChange: updateSun });
+const cEl = sSun.slider(params, "elevation", "Elevation", 2, 90, 1, { format: deg, onChange: updateSun });
+sSun.slider(params, "sunIntensity", "Sun strength", 0, 8, 0.1, { format: fixed(1), onChange: updateSun });
+sSun.slider(params, "ambient", "Sky fill", 0, 3, 0.05, { format: fixed(2), onChange: updateSun });
+sSun.slider(params, "shadowSoftness", "Shadow blur", 0, 6, 0.5, { format: fixed(1), onChange: (v) => { sun.shadow.radius = v; invalidate(true); } });
 function toggleSunMode() {
   const real = params.realSun;
   cDate.show(real); cHour.show(real);
   cAz.enable(!real); cEl.enable(!real);
 }
 
-const fModel = gui.addFolder("Model");
-fModel.addColor(params, "color").name("Color").onChange((v) => {
-  allMaterials.forEach((m) => m.color.set(v)); invalidate();
-});
-fModel.add(params, "roughness", 0, 1, 0.01).name("Roughness").onChange((v) => {
+const sModel = panel.section("Model");
+panel.top(sModel).select(params, "look", "Look", Object.entries(LOOKS).map(([k, v]) => [k, v.label]), { onChange: applyLook });
+sModel.color(params, "color", "Color", { onChange: (v) => { allMaterials.forEach((m) => m.color.set(v)); invalidate(); } });
+sModel.slider(params, "roughness", "Roughness", 0, 1, 0.01, { format: fixed(2), onChange: (v) => {
   allMaterials.forEach((m) => { m.roughness = v; }); invalidate();
-});
-fModel.add(params, "exaggeration", 0.5, 4, 0.05).name("Vertical exaggeration").onChange((v) => {
+} });
+sModel.slider(params, "exaggeration", "Vertical scale", 0.5, 4, 0.05, { format: fixed(2, "×"), onChange: (v) => {
   if (!city) return;
   city.meshes.terrain.scale.y = v;
   city.meshes.walls.geometry.dispose();
   city.meshes.walls.geometry = buildWalls(city, v);
   updateSun();
-});
+} });
 
-const fSurfaces = gui.addFolder("Surfaces");
-fSurfaces.add(params, "tint").name("Tint surfaces").onChange(applyTint);
-fSurfaces.addColor(params, "waterTint").name("Water").onChange(applyTint);
-fSurfaces.addColor(params, "roadTint").name("Roads").onChange(applyTint);
-fSurfaces.addColor(params, "bridgeTint").name("Bridge decks").onChange(applyTint);
-fSurfaces.addColor(params, "treeTint").name("Trees").onChange(applyTint);
-fSurfaces.addColor(params, "parkTint").name("Parks").onChange(applyTint);
+const sSurfaces = panel.section("Surfaces");
+sSurfaces.checkbox(params, "tint", "Tint surfaces", { onChange: applyTint });
+for (const [key, name] of [["waterTint", "Water"], ["roadTint", "Roads"], ["bridgeTint", "Bridge decks"], ["treeTint", "Trees"], ["parkTint", "Parks"]])
+  sSurfaces.color(params, key, name, { onChange: applyTint });
 
 // Edge lines (looks with `edges`: night, cartographic).
 function applyEdges() {
@@ -509,18 +511,16 @@ function applyEdges() {
   invalidate();
 }
 Object.assign(params, { edgeColor: "#505050", edgeStrength: 0.7, edgeThickness: 0.5, edgeCreases: true });
-const fEdges = gui.addFolder("Edges");
-fEdges.addColor(params, "edgeColor").name("Color").onChange(applyEdges);
-fEdges.add(params, "edgeStrength", 0, 4, 0.05).name("Strength").onChange(applyEdges);
-fEdges.add(params, "edgeThickness", 0.5, 3, 0.25).name("Thickness (px)").onChange(applyEdges);
-fEdges.add(params, "edgeCreases").name("Roof & corner creases").onChange(applyEdges);
-fEdges.hide();
+const sEdges = panel.section("Edges");
+sEdges.color(params, "edgeColor", "Color", { onChange: applyEdges });
+sEdges.slider(params, "edgeStrength", "Strength", 0, 4, 0.05, { format: fixed(2), onChange: applyEdges });
+sEdges.slider(params, "edgeThickness", "Thickness", 0.5, 3, 0.25, { format: fixed(2, "px"), onChange: applyEdges });
+sEdges.checkbox(params, "edgeCreases", "Roof & corner creases", { onChange: applyEdges });
+sEdges.show(false);
 
-const fView = gui.addFolder("View");
-fView.add({ hero: () => setView("hero") }, "hero").name("Hero");
-fView.add({ top: () => setView("top") }, "top").name("Top down");
-fView.add({ street: () => setView("street") }, "street").name("Low angle");
-fView.add({ shot: screenshot }, "shot").name("Save screenshot (PNG)");
+const sView = panel.section("View");
+sView.buttons([["Hero", () => setView("hero")], ["Top down", () => setView("top")], ["Low angle", () => setView("street")],
+  ["Save screenshot", screenshot, true]]);
 toggleSunMode();
 
 // ---------------------------------------------------------------- picker
@@ -652,13 +652,21 @@ function screenshot() {
   });
 }
 
-addEventListener("resize", () => {
-  camera.aspect = innerWidth / innerHeight;
+// The canvas fills #stage. CSS decides what that is: the whole window on
+// desktop (the panel floats over it), the area above the control sheet on phones.
+function resize() {
+  const w = stageEl.clientWidth, h = stageEl.clientHeight;
+  const size = renderer.getSize(new THREE.Vector2());
+  if (!w || !h || (size.x === w && size.y === h)) return;
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-  composer.setSize(innerWidth, innerHeight);
-  invalidate();
-});
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  // setSize clears the canvas, and a ResizeObserver runs after this frame's
+  // animation callback: draw now, or the cleared canvas is what gets painted.
+  if (city) { draw(); needsRender = false; } else invalidate();
+}
+new ResizeObserver(resize).observe(stageEl);
 controls.addEventListener("change", () => invalidate());
 
 renderer.setAnimationLoop((t) => {
@@ -675,5 +683,5 @@ try {
 }
 route({ push: false });
 
-window.__viewer = { gui, params, updateSun, applyTint, applyLook, controls, setView, invalidate, renderer, scene, camera, loadCity, openPicker,
+window.__viewer = { panel, params, updateSun, applyTint, applyLook, controls, setView, invalidate, renderer, scene, camera, loadCity, openPicker,
   get city() { return city; } }; // for scripting/tests

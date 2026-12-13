@@ -2,38 +2,125 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Lidar cities</title>
   <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700&family=IBM+Plex+Mono&display=swap">
   <style>
-    :root { --bg: #c9ccd1; --paper: #f1f0ec; --ink: #24262a; --muted: #6b6e74; --line: #d9d8d3; }
+    :root { --sans: Archivo, "Helvetica Neue", Arial, sans-serif; --mono-font: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+      --bg: #c9ccd1; --paper: #f1f0ec; --ink: #24262a; --muted: #6b6e74; --line: #d9d8d3; }
     html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden;
+      display: flex; flex-direction: column;
       font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); }
-    canvas { display: block; }
+    #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+    canvas { display: block; position: absolute; top: 0; left: 0; }
     #status { position: fixed; inset: 0; display: none; place-items: center; pointer-events: none;
       font-size: 15px; letter-spacing: .02em; z-index: 5; }
-    #hud { position: fixed; left: 14px; bottom: 12px; pointer-events: none; opacity: .75; }
+    #hud { position: absolute; z-index: 1; left: max(14px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom));
+      max-width: calc(100% - 330px);
+      pointer-events: none; opacity: .75; }
     #hud b { font-weight: 600; }
     #hud a { pointer-events: auto; color: inherit; }
-    .lil-gui { --width: 270px; }
 
-    #back { position: fixed; top: 12px; left: 12px; z-index: 4; display: none; align-items: center; gap: 10px;
-      padding: 7px 12px 7px 10px; border: 0; border-radius: 999px; cursor: pointer;
-      background: rgba(241, 240, 236, .88); backdrop-filter: blur(8px); color: var(--ink);
-      font: inherit; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+    #back { position: fixed; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); z-index: 4; display: none; align-items: center; gap: 8px;
+      height: 28px; padding: 0 10px; border: 0; cursor: pointer; background: rgba(242, 242, 240, .92); color: #111;
+      font: 12px/1.3 var(--sans); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
     #back:hover { background: #fff; }
-    #back .grid { opacity: .55; }
-    #back b { font-weight: 600; }
+    #back:focus-visible { outline: 2px solid #1f4fd8; outline-offset: 1px; }
+
+    /* ---------------------------------------------------------------- controls (panel.js) */
+    /* Desktop: a compact floating panel. The sizes are variables so the phone layout can grow them. */
+    #panel { --row: 28px; --hit: 20px; --thumb: 12px; --gap: 10px; --lab: 96px; --val: 40px; --mono: 11px;
+      --field: 26px; --check: 14px; --sw-w: 28px; --sw-h: 18px;
+      position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); z-index: 10;
+      width: 280px; max-height: calc(100% - 24px);
+      overflow-y: auto; box-sizing: border-box; background: rgba(242, 242, 240, .96); color: #111;
+      font: 12px/1.3 var(--sans);
+      box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 8px 24px rgba(0,0,0,.08); }
+    #panel[hidden], #panel [hidden] { display: none !important; }
+    :where(#panel button, #panel select, #panel input) { font: inherit; color: inherit; }
+    #panel button, #panel select { cursor: pointer; }
+    #panel :focus-visible { outline: 2px solid #1f4fd8; outline-offset: 1px; }
+    .p-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px;
+      border-bottom: 1px solid #111; }
+    .p-name { font-size: 15px; font-weight: 700; letter-spacing: -.01em; }
+    .p-area, .p-val { color: #4a4a4a; }
+    .p-toggle { flex: none; width: var(--row); height: var(--row); padding: 0; border: 0; background: none;
+      display: grid; place-items: center; }
+    .p-top { padding: 8px 12px; }
+    .p-tabs { display: none; }
+    .p-sec-head { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 32px;
+      padding: 0 12px; border: 0; border-top: 1px solid #c9c9c5; background: none; font-weight: 600; text-align: left; }
+    .p-sec-head::after { content: "−"; font-weight: 400; color: #4a4a4a; }
+    .p-sec-head[aria-expanded=false]::after { content: "+"; }
+    .p-sec-head[aria-expanded=false] + .p-sec-body, #panel.closed > :not(.p-head) { display: none; }
+    #panel.closed .p-head { border-bottom: 0; }
+    .p-sec-head:hover, .p-btn:hover, .p-toggle:hover { background: #e6e6e3; }
+    .p-sec-body { display: flex; flex-direction: column; padding: 0 12px 8px; }
+    .p-row { display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); align-items: center; gap: var(--gap);
+      min-height: var(--row); }
+    .p-slider { grid-template-columns: var(--lab) minmax(0, 1fr) var(--val); }
+    .p-color { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .p-color input { order: 1; } /* hex, then swatch */
+    .p-check { grid-template-columns: minmax(0, 1fr) auto; }
+    .p-val, #panel input[type=date] { font: var(--mono) var(--mono-font); }
+    .p-val { text-align: right; }
+    #panel input:disabled { opacity: .35; cursor: default; }
+    #panel input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: var(--hit); margin: 0;
+      background: none; cursor: pointer; }
+    #panel input[type=range]::-webkit-slider-runnable-track { height: 2px; background: #b5b5b0; }
+    #panel input[type=range]::-moz-range-track { height: 2px; background: #b5b5b0; }
+    #panel input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: var(--thumb); height: var(--thumb);
+      margin-top: calc(1px - var(--thumb) / 2); border: 0; border-radius: 50%; background: #111; }
+    #panel input[type=range]::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; border-radius: 50%;
+      background: #111; }
+    #panel input[type=color] { -webkit-appearance: none; appearance: none; width: var(--sw-w); height: var(--sw-h);
+      padding: 0; border: 1px solid rgba(17, 17, 17, .3); background: none; cursor: pointer; }
+    #panel input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+    #panel input[type=color]::-webkit-color-swatch { border: 0; }
+    #panel input[type=color]::-moz-color-swatch { border: 0; }
+    #panel input[type=checkbox] { accent-color: #111; width: var(--check); height: var(--check); margin: 0; }
+    #panel select, #panel input[type=date] { height: var(--field); min-width: 0; padding: 0 6px; border: 1px solid #111;
+      border-radius: 0; background: #f2f2f0; }
+    .p-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 2px 0 4px; }
+    .p-btn { height: var(--row); padding: 0 8px; border: 1px solid #111; background: none; }
+    .p-btn.primary { grid-column: 1 / -1; background: #111; color: #fff; }
+    .p-btn.primary:hover { background: #333; }
+
+    /* Phones: a bottom sheet, one tab per section, 44px touch targets. */
+    @media (max-width: 640px) {
+      #hud { left: 16px; bottom: 12px; max-width: calc(100% - 32px); font-size: 12px; }
+      #back { height: 44px; padding: 0 16px 0 12px; font-size: 15px; }
+      #panel { --row: 44px; --hit: 44px; --thumb: 24px; --gap: 12px; --lab: 104px; --val: 48px; --mono: 13px;
+        --field: 44px; --check: 22px; --sw-w: 48px; --sw-h: 28px;
+        position: static; flex: none; width: auto; max-height: none; overflow: visible; font-size: 15px;
+        background: #f2f2f0; border-top: 1px solid #111; box-shadow: none;
+        padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+      .p-head { padding: 8px 8px 4px 16px; border-bottom: 0; }
+      .p-name { font-size: 17px; }
+      .p-area { font-size: 13px; }
+      .p-tabs, #panel.closed > .p-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 0 8px;
+        border-bottom: 1px solid #c9c9c5; }
+      .p-tab { height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none;
+        font-weight: 600; color: #4a4a4a; }
+      #panel:not(.closed) .p-tab[aria-pressed=true] { border-bottom-color: #111; color: #111; }
+      .p-body { box-sizing: border-box; height: min(300px, 42dvh); overflow-y: auto; padding: 4px 16px 0; }
+      .p-sec-head, .p-sec:not(.on), #panel:not(.top-on) .p-top { display: none; }
+      #panel .p-sec-body { display: flex; padding: 0; }
+      .p-top { padding: 4px 0; }
+      .p-buttons { gap: 8px; padding-top: 12px; }
+      /* iOS Safari zooms the page when a field under 16px takes focus. */
+      #panel select, #panel input[type=date] { font-size: 16px; }
+    }
 
     /* ---------------------------------------------------------------- picker */
-    #picker { position: fixed; inset: 0; z-index: 1100; /* above lil-gui (1001) */ overflow-y: auto; display: none;
-      background: #f2f2f0; color: #111; font: 16px/1.5 Archivo, "Helvetica Neue", Arial, sans-serif; }
+    #picker { position: fixed; inset: 0; z-index: 1100; /* above the controls */ overflow-y: auto; display: none;
+      background: #f2f2f0; color: #111; font: 16px/1.5 var(--sans); }
     #picker.open { display: block; animation: fade .18s ease-out; }
     @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
-    #picker .mono { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; font-size: 13px; }
+    #picker .mono { font-family: var(--mono-font); font-size: 13px; }
 
     .plate { position: relative; background: #111; overflow: hidden; }
     .plate[hidden] { display: none; }
@@ -47,7 +134,8 @@
       padding: 0 18px; background: #fff; color: #111; font-size: 15px; font-weight: 600; text-decoration: none; }
     .plate-open:hover { background: #e2e2df; }
 
-    .index { box-sizing: border-box; padding: 48px clamp(20px, 4vw, 56px); display: flex; flex-direction: column; gap: 32px; }
+    .index { box-sizing: border-box; display: flex; flex-direction: column; gap: 32px;
+      padding: 48px max(clamp(20px, 4vw, 56px), env(safe-area-inset-right)) 48px max(clamp(20px, 4vw, 56px), env(safe-area-inset-left)); }
     .index header { display: flex; align-items: start; justify-content: space-between; gap: 24px; }
     .index h1 { margin: 0 0 12px; font-size: 22px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; }
     .index p { margin: 0; max-width: 520px; color: #4a4a4a; text-wrap: pretty; }
@@ -79,16 +167,16 @@
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
-        "lil-gui": "https://cdn.jsdelivr.net/npm/lil-gui@0.21.0/dist/lil-gui.esm.min.js"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
       }
     }
   </script>
 </head>
 <body>
+  <div id="stage"><div id="hud"></div></div>
   <div id="status"></div>
-  <div id="hud"></div>
-  <button id="back" title="Choose another city"><span class="grid">▦</span> All cities <b id="back-name"></b></button>
+  <button id="back" title="Choose another city"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7.5 2 3.5 6l4 4"/></svg> All cities</button>
+  <div id="panel" aria-label="Model controls" hidden></div>
 
   <section id="picker" aria-label="Choose a city">
     <div class="plate" id="plate" hidden>
