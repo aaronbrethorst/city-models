@@ -265,6 +265,19 @@ function disposeCity() {
   city = null;
 }
 
+// ---------------------------------------------------------------- analytics
+// One Umami page view per screen: the picker, or a city's model. The URL sent keeps only ?city, so
+// a city's views aren't split by look or resolution. Does nothing if the script didn't load.
+let trackedUrl = null;
+function trackView() {
+  const slug = pickerEl.classList.contains("open") ? null : new URLSearchParams(location.search).get("city");
+  const url = location.pathname + (slug ? `?city=${encodeURIComponent(slug)}` : "");
+  if (url === trackedUrl) return;
+  const referrer = trackedUrl;
+  trackedUrl = url;
+  window.umami?.track((props) => ({ ...props, url, title: document.title, referrer: referrer ?? props.referrer }));
+}
+
 async function loadCity(slug, { push = true } = {}) {
   const info = manifest.find((c) => c.slug === slug);
   if (!info) { openPicker(); return; }
@@ -276,6 +289,7 @@ async function loadCity(slug, { push = true } = {}) {
     history.pushState({ city: slug }, "", `?${q}`);
   }
   document.title = `${info.name} · Lidar cities`;
+  trackView();
   // The deployed data may ship only the 1 m grids; fall back if 0.5 m isn't there.
   const wantFine = new URLSearchParams(location.search).get("res") === "0.5";
   const res = wantFine && (info.resolutions ?? []).includes("0p5m") ? "0p5m" : "1m";
@@ -656,6 +670,7 @@ function openPicker({ push = false } = {}) {
     history.pushState({}, "", q.toString() ? `?${q}` : location.pathname);
   }
   document.title = "Lidar cities";
+  trackView();
   pickerEl.querySelector(".row.on .row-name")?.focus({ preventScroll: true });
 }
 
@@ -669,7 +684,7 @@ addEventListener("popstate", () => route({ push: false }));
 function route({ push }) {
   const slug = new URLSearchParams(location.search).get("city");
   if (slug && manifest.some((c) => c.slug === slug)) {
-    if (city?.info.slug === slug) { closePicker(); document.title = `${city.info.name} · Lidar cities`; }
+    if (city?.info.slug === slug) { closePicker(); document.title = `${city.info.name} · Lidar cities`; trackView(); }
     else loadCity(slug, { push });
   } else {
     openPicker();
