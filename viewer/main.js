@@ -526,33 +526,81 @@ toggleSunMode();
 // ---------------------------------------------------------------- picker
 const surveyYear = (s) => (`${s.project} ${s.ept}`.match(/20\d\d/) || [""])[0];
 
-function renderCards() {
-  const cards = $("cards");
+const cityHref = (slug) => {
+  const q = new URLSearchParams(location.search);
+  q.set("city", slug);
+  return `?${q}`;
+};
+// A plain click loads the model in place; modified clicks (new tab, etc.) follow the link.
+const openOnClick = (a, slug) => a.addEventListener("click", (e) => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+  e.preventDefault();
+  loadCity(slug());
+});
+
+let previewSlug = null;
+const plateImg = $("plate-img");
+plateImg.addEventListener("error", () => { // data releases before data-v4 have no plate.png
+  if (plateImg.src.endsWith("plate.png")) plateImg.src = plateImg.src.replace(/plate\.png$/, "thumb.png");
+});
+openOnClick($("plate-open"), () => previewSlug);
+
+// The large image and caption on the left follow the hovered, focused or tapped row.
+function setPreview(slug) {
+  const c = manifest.find((m) => m.slug === slug);
+  if (!c) return;
+  for (const row of $("cities").children) {
+    const on = row.dataset.slug === slug;
+    row.classList.toggle("on", on);
+    row.querySelector(".row-name")?.setAttribute("aria-pressed", on);
+  }
+  if (previewSlug === slug) return;
+  previewSlug = slug;
+  const km = (m) => (m / 1000).toFixed(1);
+  const year = surveyYear(c.survey);
+  plateImg.src = `data/${slug}/plate.png`;
+  plateImg.alt = `Shaded relief of ${c.name} seen from above`;
+  $("plate-name").textContent = `${c.name}, ${c.state}`;
+  $("plate-area").textContent = c.area;
+  $("plate-stats").textContent = `${km(c.width_m)} × ${km(c.depth_m)} km · ${Math.round(c.relief_m)} m relief${year ? ` · ${year} survey` : ""}`;
+  $("plate-open").href = cityHref(slug);
+}
+
+function renderPicker() {
+  const rows = $("cities");
+  $("plate").hidden = !manifest.length;
   if (!manifest.length) {
-    cards.innerHTML = `<div class="empty">No cities exported yet. Run <code>mise run cities</code>.</div>`;
+    rows.innerHTML = `<div class="empty">No cities exported yet. Run <code>mise run cities</code>.</div>`;
     return;
   }
-  cards.replaceChildren(...manifest.map((c) => {
-    const el = document.createElement("button");
-    el.className = "card" + (city?.info.slug === c.slug ? " current" : "");
-    el.dataset.slug = c.slug;
-    const km = (m) => (m / 1000).toFixed(1);
-    const year = surveyYear(c.survey);
-    el.innerHTML = `
-      <div class="thumb" style="background-image:url('data/${c.slug}/thumb.png')"></div>
-      <div class="meta">
-        <div class="name">${c.name}<small>${c.state}</small></div>
-        <div class="area">${c.area}</div>
-        <div class="stats">${km(c.width_m)} × ${km(c.depth_m)} km · ${Math.round(c.relief_m)} m relief${year ? ` · ${year} survey` : ""}</div>
-        <div class="survey" title="${c.survey.project}">${c.survey.project}</div>
-      </div>`;
-    el.addEventListener("click", () => loadCity(c.slug));
-    return el;
+  $("city-count").textContent = `${manifest.length} US downtowns`;
+  rows.replaceChildren(...[...manifest].sort((a, b) => a.name.localeCompare(b.name)).map((c) => {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.dataset.slug = c.slug;
+    const name = document.createElement("button");
+    name.className = "row-name";
+    name.textContent = c.name;
+    const open = document.createElement("a");
+    open.className = "row-open";
+    open.textContent = "Open";
+    open.href = cityHref(c.slug);
+    open.setAttribute("aria-label", `Open the ${c.name} model`);
+    openOnClick(open, () => c.slug);
+    const preview = () => setPreview(c.slug);
+    row.addEventListener("mouseenter", preview);
+    name.addEventListener("focus", preview);
+    name.addEventListener("click", preview);
+    row.append(name, open);
+    return row;
   }));
+  const start = city?.info.slug ?? previewSlug ?? manifest[0].slug;
+  previewSlug = null; // force a repaint of the plate
+  setPreview(start);
 }
 
 function openPicker({ push = false } = {}) {
-  renderCards();
+  renderPicker();
   $("close").hidden = !city;
   pickerEl.classList.add("open");
   if (push) {
@@ -561,7 +609,7 @@ function openPicker({ push = false } = {}) {
     history.pushState({}, "", q.toString() ? `?${q}` : location.pathname);
   }
   document.title = "Lidar cities";
-  (pickerEl.querySelector(".card.current") || pickerEl.querySelector(".card"))?.focus({ preventScroll: true });
+  pickerEl.querySelector(".row.on .row-name")?.focus({ preventScroll: true });
 }
 
 function closePicker() { pickerEl.classList.remove("open"); }

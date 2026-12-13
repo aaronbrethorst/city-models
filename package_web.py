@@ -34,7 +34,8 @@ def main():
             slug = city["slug"]
             city = {**city, "resolutions": [t for t in city["resolutions"] if t in tags]}
             z.writestr(f"data/{slug}/city.json", json.dumps(city, indent=2))
-            z.write(SRC / slug / "thumb.png", f"data/{slug}/thumb.png", zipfile.ZIP_STORED)
+            for img in ("thumb.png", "plate.png"):
+                z.write(SRC / slug / img, f"data/{slug}/{img}", zipfile.ZIP_STORED)
             for t in city["resolutions"]:
                 z.write(SRC / slug / f"height_{t}.json", f"data/{slug}/height_{t}.json", zipfile.ZIP_DEFLATED)
                 z.write(SRC / slug / f"height_{t}.bin", f"data/{slug}/height_{t}.bin", zipfile.ZIP_DEFLATED, 9)

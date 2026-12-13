@@ -11,7 +11,7 @@ on:
     inputs:
       data_release:
         description: "Release tag holding viewer-data.zip"
-        default: "data-v3"
+        default: "data-v4"
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
         run: ./scripts/fetch-web-data.sh
         env:
           DATA_REPO: ${{ github.repository }}
-          DATA_RELEASE: ${{ inputs.data_release || 'data-v3' }}
+          DATA_RELEASE: ${{ inputs.data_release || 'data-v4' }}
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
