@@ -46,12 +46,16 @@ def run(stages, label):
 
 
 def aux_rasters(city, ext, srs):
-    """Water count, bridge count and ground mean for every resolution, from a
+    """Water count, bridge count, ground mean and vegetation/cover counts for every resolution, from a
     single read of the LAZ (tagged branches). A survey with no points of a
     class makes writers.gdal fail; fall back to one branch at a time then."""
+    veg = " || ".join(f"Classification == {c}" for c in C.VEGETATION_CLASSES)
     jobs = [("water", city.class_test(C.WATER_CLASS), "count", city.water_count),
             ("bridge", city.class_test(C.BRIDGE_CLASS), "count", city.bridge_count),
-            ("ground", city.class_test(C.GROUND_CLASS), "mean", city.ground)]
+            ("ground", city.class_test(C.GROUND_CLASS), "mean", city.ground),
+            # tree detection in classify.py: multi-return share of class-1/vegetation returns
+            ("veg", f"(Classification == {C.UNCLASSIFIED} && NumberOfReturns > 1) || {veg}", "count", city.veg_count),
+            ("cover", f"Classification == {C.UNCLASSIFIED} || {veg}", "count", city.cover_count)]
     for _, _, _, path in jobs:
         for res in C.RESOLUTIONS:
             path(res).unlink(missing_ok=True)
@@ -73,7 +77,7 @@ def aux_rasters(city, ext, srs):
         return st
 
     try:
-        run(stages(jobs), "water/bridge/ground rasters")
+        run(stages(jobs), "water/bridge/ground/vegetation rasters")
         return
     except RuntimeError as exc:
         print(f"  combined aux pass failed ({exc}); retrying per class")
@@ -90,7 +94,7 @@ def main():
     ap = argparse.ArgumentParser()
     C.city_arg(ap)
     ap.add_argument("--trees", action="store_true", help="include vegetation (all class-1 returns)")
-    ap.add_argument("--aux-only", action="store_true", help="only rebuild the water/bridge/ground rasters")
+    ap.add_argument("--aux-only", action="store_true", help="only rebuild the water/bridge/ground/vegetation rasters")
     args = ap.parse_args()
     include_trees = args.trees or C.INCLUDE_TREES
 

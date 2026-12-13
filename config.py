@@ -52,6 +52,22 @@ MEDIAN_THRESHOLD_M = 1.0      # only replace cells that differ from the median b
 # Surface classes (classify.py -> classes_<res>.npy, uint8 per DSM cell). The
 # viewer and Blender tint each class; 0 keeps the plain model color.
 SURFACE_GROUND, SURFACE_WATER, SURFACE_ROAD, SURFACE_BRIDGE = 0, 1, 2, 3
+SURFACE_TREE, SURFACE_PARK = 4, 5
+
+# Trees: many surveys put trees in class 1 with buildings, and the last-return
+# filter in make_dsm.py leaves dense canopy in the model. A canopy cell stands
+# out by its share of multi-return pulses (roofs give one return).
+TREE_MIN_MULTI_RETURN_SHARE = 0.25  # of class-1/vegetation returns in the cell (3x3 mean)
+TREE_MIN_ABOVE_GROUND_M = 2.0       # canopy, not shrubs or lawn
+TREE_MAX_ABOVE_GROUND_M = 30.0      # taller is a building wall (glass facades give multi-returns too)
+TREE_OPENING_M = 5.0                # canopy narrower than this is a roof-edge rim, not a tree
+# Parks: OSM green areas, painted on cells near bare ground (lawns, paths).
+PARK_MAX_ABOVE_GROUND_M = 1.5
+GREEN_TAGS = {
+    "leisure": ("park", "garden", "nature_reserve", "dog_park"),
+    "landuse": ("grass", "recreation_ground", "village_green", "meadow", "forest", "cemetery"),
+    "natural": ("wood", "scrub", "grassland", "heath"),
+}
 
 # Roads come from OpenStreetMap (fetch_osm.py). Full paved width in meters per
 # highway=* type when the way has no width/lanes tag; other types are skipped.
@@ -133,6 +149,14 @@ class City:
     def ground(self, res):
         return self.dir / f"ground_{tag(res)}.tif"
 
+    def veg_count(self, res):
+        """Returns that look like vegetation (class 3/4/5, or class 1 multi-return)."""
+        return self.dir / f"veg_count_{tag(res)}.tif"
+
+    def cover_count(self, res):
+        """All class 1/3/4/5 returns (denominator for the vegetation share)."""
+        return self.dir / f"cover_count_{tag(res)}.tif"
+
     def water_mask(self, res):
         return self.dir / f"water_mask_{tag(res)}.npy"
 
@@ -146,6 +170,10 @@ class City:
     @property
     def osm_water_json(self) -> Path:
         return self.dir / "osm_water.json"
+
+    @property
+    def osm_green_json(self) -> Path:
+        return self.dir / "osm_green.json"
 
     def dsm_clean(self, res):
         return self.dir / f"dsm_{tag(res)}.tif"
