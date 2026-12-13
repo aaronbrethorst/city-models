@@ -93,7 +93,8 @@ def export_city(city):
 def surfaces_info(city):
     """What the viewer needs to label the tints (and credit OSM if it was used)."""
     info = {"codes": {"ground": C.SURFACE_GROUND, "water": C.SURFACE_WATER,
-                      "road": C.SURFACE_ROAD, "bridge": C.SURFACE_BRIDGE}}
+                      "road": C.SURFACE_ROAD, "bridge": C.SURFACE_BRIDGE,
+                      "tree": C.SURFACE_TREE, "park": C.SURFACE_PARK}}
     if city.osm_json.exists():
         osm = json.loads(city.osm_json.read_text())
         info["roads"] = {"source": "OpenStreetMap", "attribution": "© OpenStreetMap contributors",

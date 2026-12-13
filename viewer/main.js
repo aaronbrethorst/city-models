@@ -12,6 +12,12 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import GUI from "lil-gui";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { EdgePass } from "./edges.js";
+import { LOOKS, addSurfaceAttributes, createLookMaterial, setLookUniforms, getEnvironment } from "./looks.js";
 
 const BASE_THICKNESS = 30; // meters below the lowest point, as in build_city.py
 
@@ -45,6 +51,7 @@ const params = {
   color: "#efeeea", roughness: 0.9, exaggeration: 1.0,
   realSun: false, azimuth: 290, elevation: 32, date: "", hour: 15.5,
   sunIntensity: 3.6, ambient: 1.0, shadowSoftness: 2,
+  look: new URLSearchParams(location.search).get("look") in LOOKS ? new URLSearchParams(location.search).get("look") : "current",
   tint: true, waterTint: "#7fa6d6", roadTint: "#8a8b90", bridgeTint: "#a7a39b",
 };
 
@@ -57,15 +64,17 @@ wallMaterial.side = THREE.DoubleSide;
 // tints multiply the model color; untinted cells are white = no change).
 const terrainMaterial = material.clone();
 const allMaterials = [material, wallMaterial, terrainMaterial];
+const lookMaterial = createLookMaterial(); // prototype material looks (looks.js)
 
 // "Table" under the block that only shows the block's shadow.
 const table = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-  new THREE.ShadowMaterial({ opacity: 0.18 }));
+  new THREE.ShadowMaterial({ opacity: 0.18, depthWrite: false })); // no depth: keeps it out of edge detection
 table.position.y = -BASE_THICKNESS - 0.5;
 table.receiveShadow = true;
 scene.add(table);
 
 const hemi = new THREE.HemisphereLight("#eef2f7", "#8d877e", params.ambient);
+const DEFAULT_SKY = ["#eef2f7", "#8d877e"], DEFAULT_SUN = "#fff6ea";
 scene.add(hemi);
 
 const sun = new THREE.DirectionalLight("#fff6ea", params.sunIntensity);
@@ -76,6 +85,18 @@ sun.shadow.bias = -0.0003;
 sun.shadow.normalBias = 0.6;
 sun.shadow.radius = params.shadowSoftness;
 scene.add(sun, sun.target);
+
+// Post-processing for looks that need it (night: edge lines + bloom). Only
+// used while such a look is active. The render target keeps depth for edges.
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1,
+  { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(1, 1) }));
+composer.setSize(innerWidth, innerHeight);
+composer.addPass(new RenderPass(scene, camera));
+const edgePass = new EdgePass(camera);
+composer.addPass(edgePass);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.8, 0.5, 0.6);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
 
 // ---------------------------------------------------------------- city state
 let manifest = [];
@@ -124,7 +145,7 @@ function surfaceColors(c) {
 }
 
 function applyTint() {
-  if (!city) return;
+  if (!city || params.look !== "current") return;
   const g = city.meshes.terrain.geometry;
   const on = params.tint && !!city.classes;
   if (on) g.setAttribute("color", new THREE.BufferAttribute(surfaceColors(city), 3));
@@ -132,6 +153,54 @@ function applyTint() {
   if (terrainMaterial.vertexColors !== on) { terrainMaterial.vertexColors = on; terrainMaterial.needsUpdate = true; }
   updateHud();
   invalidate();
+}
+
+// Switch the whole model between the current tinted material and a prototype look.
+function applyLook() {
+  const look = LOOKS[params.look];
+  const proto = params.look !== "current";
+  const q = new URLSearchParams(location.search);
+  if (proto) q.set("look", params.look); else q.delete("look");
+  history.replaceState(history.state, "", q.toString() ? `?${q}` : location.pathname);
+  fSurfaces.show(!proto && !!city?.classes);
+  if (!city) return;
+  const baseMats = [material, wallMaterial];
+  if (proto) {
+    if (!city.meshes.terrain.geometry.getAttribute("surf")) addSurfaceAttributes(city, city.meshes.terrain.geometry);
+    setLookUniforms(look);
+    city.meshes.terrain.material = lookMaterial;
+    scene.background.set(look.bg);
+    renderer.toneMappingExposure = look.exposure;
+    renderer.toneMapping = look.toneMapping === "neutral" ? THREE.NeutralToneMapping : THREE.AgXToneMapping;
+    scene.environment = getEnvironment(renderer, look.env);
+    scene.environmentIntensity = look.envIntensity ?? 1;
+    sun.color.set(look.sunColor ?? DEFAULT_SUN);
+    hemi.color.set((look.sky ?? DEFAULT_SKY)[0]); hemi.groundColor.set((look.sky ?? DEFAULT_SKY)[1]);
+    baseMats.forEach((m) => { m.color.set(look.base.color); m.roughness = look.base.rough; m.metalness = look.base.metal; });
+    if (look.bloom) Object.assign(bloomPass, look.bloom);
+    bloomPass.enabled = !!look.bloom;
+    edgePass.enabled = !!look.edges;
+    if (look.edges) {
+      params.edgeColor = look.edges.color; params.edgeStrength = look.edges.strength;
+      params.edgeThickness = look.edges.thickness; params.edgeCreases = look.edges.crease > 0;
+      applyEdges();
+    }
+    fEdges.show(!!look.edges);
+    hudEl.style.color = look.dark ? "#e8e6e0" : "";
+  } else {
+    city.meshes.terrain.material = terrainMaterial;
+    scene.background.set("#c9ccd1");
+    renderer.toneMappingExposure = 1.45;
+    renderer.toneMapping = THREE.AgXToneMapping;
+    scene.environment = null;
+    sun.color.set(DEFAULT_SUN);
+    hemi.color.set(DEFAULT_SKY[0]); hemi.groundColor.set(DEFAULT_SKY[1]);
+    baseMats.forEach((m) => { m.color.set(params.color); m.roughness = params.roughness; m.metalness = 0; });
+    hudEl.style.color = "";
+    fEdges.show(false);
+    applyTint();
+  }
+  updateSun();
 }
 
 function buildTerrain(c) {
@@ -266,6 +335,7 @@ async function loadCity(slug, { push = true } = {}) {
   fSurfaces.show(!!classes);
   gui.show();
   applyTint();
+  applyLook();
   setView("hero");
   updateSun();
   setStatus("");
@@ -341,8 +411,9 @@ function updateSun() {
   sun.position.copy(dir.multiplyScalar(fitShadowCamera()));
   sun.target.position.set(0, 0, 0);
   const daylight = THREE.MathUtils.smoothstep(elevation, -2, 6);
-  sun.intensity = params.sunIntensity * daylight;
-  hemi.intensity = params.ambient * (0.35 + 0.65 * daylight);
+  const look = LOOKS[params.look];
+  sun.intensity = params.sunIntensity * daylight * (look.sun ?? 1);
+  hemi.intensity = params.ambient * (0.35 + 0.65 * daylight) * (look.ambient ?? 1);
 
   city.sunLine = (params.realSun ? `${params.date} ${fmtHour(params.hour)} ${info.name} time · ` : "") +
     `sun <b>${azimuth.toFixed(0)}°</b> az, <b>${elevation.toFixed(0)}°</b> el` +
@@ -354,7 +425,9 @@ function updateSun() {
 function updateHud() {
   if (!city) return;
   const roads = params.tint && city.classes && city.info.surfaces?.roads;
-  hudEl.innerHTML = `${city.sunLine ?? ""}<br>USGS 3DEP ${city.info.survey.project} · ${city.R} m grid` +
+  const look = LOOKS[params.look];
+  hudEl.innerHTML = (params.look !== "current" ? `<b>${look.label}</b>: ${look.blurb}<br>` : "") +
+    `${city.sunLine ?? ""}<br>USGS 3DEP ${city.info.survey.project} · ${city.R} m grid` +
     (roads ? ` · roads <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>` : "");
 }
 
@@ -381,6 +454,8 @@ function setView(name) {
 // ---------------------------------------------------------------- GUI
 const gui = new GUI({ title: "Lidar city" });
 gui.hide();
+gui.add(params, "look", Object.fromEntries(Object.entries(LOOKS).map(([k, v]) => [v.label, k])))
+  .name("Look (prototype)").onChange(applyLook);
 const fSun = gui.addFolder("Sun");
 const cRealSun = fSun.add(params, "realSun").name("Real local sun").onChange(() => { toggleSunMode(); updateSun(); });
 const cDate = fSun.add(params, "date").name("Date (YYYY-MM-DD)").onFinishChange(updateSun);
@@ -416,6 +491,25 @@ fSurfaces.add(params, "tint").name("Tint water & roads").onChange(applyTint);
 fSurfaces.addColor(params, "waterTint").name("Water").onChange(applyTint);
 fSurfaces.addColor(params, "roadTint").name("Roads").onChange(applyTint);
 fSurfaces.addColor(params, "bridgeTint").name("Bridge decks").onChange(applyTint);
+
+// Edge lines (looks with `edges`: night, cartographic).
+function applyEdges() {
+  const u = edgePass.uniforms;
+  u.color.value.set(params.edgeColor);
+  u.strength.value = params.edgeStrength;
+  u.thickness.value = params.edgeThickness;
+  u.crease.value = params.edgeCreases ? 1 : 0;
+  u.ink.value = LOOKS[params.look].edges?.ink ? 1 : 0;
+  if (city) u.fade.value.set(city.span * 0.6, city.span * 1.8);
+  invalidate();
+}
+Object.assign(params, { edgeColor: "#505050", edgeStrength: 0.7, edgeThickness: 0.5, edgeCreases: true });
+const fEdges = gui.addFolder("Edges");
+fEdges.addColor(params, "edgeColor").name("Color").onChange(applyEdges);
+fEdges.add(params, "edgeStrength", 0, 4, 0.05).name("Strength").onChange(applyEdges);
+fEdges.add(params, "edgeThickness", 0.5, 3, 0.25).name("Thickness (px)").onChange(applyEdges);
+fEdges.add(params, "edgeCreases").name("Roof & corner creases").onChange(applyEdges);
+fEdges.hide();
 
 const fView = gui.addFolder("View");
 fView.add({ hero: () => setView("hero") }, "hero").name("Hero");
@@ -489,8 +583,13 @@ function invalidate(shadows = false) {
   if (shadows) renderer.shadowMap.needsUpdate = true;
 }
 
+function draw() {
+  const look = LOOKS[params.look];
+  if (look.bloom || look.edges) composer.render(); else renderer.render(scene, camera);
+}
+
 function screenshot() {
-  renderer.render(scene, camera);
+  draw();
   renderer.domElement.toBlob((blob) => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -504,13 +603,15 @@ addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
   invalidate();
 });
 controls.addEventListener("change", () => invalidate());
 
-renderer.setAnimationLoop(() => {
+renderer.setAnimationLoop((t) => {
   controls.update(); // drives damping; fires "change" while moving
-  if (needsRender && city) { renderer.render(scene, camera); needsRender = false; }
+  if (LOOKS[params.look].animated) { setLookUniforms(null, t / 1000); needsRender = true; } // rippling water
+  if (needsRender && city) { draw(); needsRender = false; }
 });
 
 // ---------------------------------------------------------------- start
@@ -521,5 +622,5 @@ try {
 }
 route({ push: false });
 
-window.__viewer = { gui, params, updateSun, applyTint, setView, invalidate, renderer, scene, camera, loadCity, openPicker,
+window.__viewer = { gui, params, updateSun, applyTint, applyLook, controls, setView, invalidate, renderer, scene, camera, loadCity, openPicker,
   get city() { return city; } }; // for scripting/tests

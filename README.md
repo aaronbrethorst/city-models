@@ -28,10 +28,10 @@ mise run blender --city chicago --res 0.5 --render out/chicago.png
 | Step | Script | Output in `data/<slug>/` (or `viewer/data/<slug>/`, `out/`) |
 |---|---|---|
 | fetch | `fetch_points.py` | `points.laz`: the bbox, without noise, in the local UTM zone. Cached (see below) |
-| dsm | `make_dsm.py` | `dsm_0p5m_raw.tif`, `dsm_1m_raw.tif`; `water_count_*`, `bridge_count_*`, `ground_*.tif` (`--aux-only` rebuilds just these) |
+| dsm | `make_dsm.py` | `dsm_0p5m_raw.tif`, `dsm_1m_raw.tif`; `water_count_*`, `bridge_count_*`, `ground_*`, `veg_count_*`, `cover_count_*.tif` (`--aux-only` rebuilds just these) |
 | clean | `clean_dsm.py` | `dsm_0p5m.tif`, `dsm_1m.tif`, `heightfield_*.npy/.json`, `water_mask_*.npy` |
-| osm | `fetch_osm.py` | `osm_roads.json`: OpenStreetMap roads for the bbox from Overpass. Cached |
-| classify | `classify.py` | `classes_*.npy`: per-cell surface class (ground, water, road, bridge deck) |
+| osm | `fetch_osm.py` | `osm_roads.json`, `osm_water.json`, `osm_green.json`: OpenStreetMap roads, water and green areas for the bbox from Overpass. Cached |
+| classify | `classify.py` | `classes_*.npy`: per-cell surface class (ground, water, road, bridge deck, tree, park) |
 | web | `export_web.py` | `viewer/data/<slug>/height_*.bin`, `classes_*.bin`, `thumb.png`, `city.json`, plus `viewer/data/cities.json` |
 | blender | `build_city.py` | `out/<slug>_lidar_city_1m.blend` |
 
@@ -125,6 +125,15 @@ refetches automatically when any of them changes. `--force` refetches regardless
     `bridge=*`.
   - OSM roads are usually within 1–3 m of the lidar, so their edges are a
     little soft.
+  - Trees are canopy that the last-return filter leaves in the model (e.g.
+    Battery Park in NYC). A cell is a tree when at least 25% of its class‑1 and
+    vegetation returns come from multi-return pulses (roofs give one return),
+    and it stands 2–30 m above bare ground. The share is taken on the 1 m grid
+    (finer cells hold too few returns) and opened with a 5 m disk, which
+    drops the thin multi-return rims along roof edges (and the smallest
+    street trees).
+  - Parks are OSM green areas (`GREEN_TAGS` in `config.py`: parks, gardens,
+    grass, woods, ...) on cells within 1.5 m of bare ground.
 
 ## Blender scene
 

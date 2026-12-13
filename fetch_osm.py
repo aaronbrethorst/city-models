@@ -1,6 +1,7 @@
-"""Step 3b: fetch OpenStreetMap roads and water areas for a city's bbox from
-Overpass and cache them in data/<slug>/osm_roads.json and osm_water.json (used
-by classify.py; water fills in where the lidar has no water-class points).
+"""Step 3b: fetch OpenStreetMap roads, water areas and green areas for a city's
+bbox from Overpass and cache them in data/<slug>/osm_roads.json, osm_water.json
+and osm_green.json (used by classify.py; water fills in where the lidar has no
+water-class points, green areas become parks).
 
 Overpass rate-limits clients, so the cache is reused unless the bbox changed
 or --force is given. OSM data is (c) OpenStreetMap contributors, ODbL.
@@ -33,6 +34,13 @@ def water_query(city):
     bb = bbox_str(city)
     sel = "".join(f'{t}["{k}"="{v}"]({bb});' for t in ("way", "relation")
                   for k, v in (("natural", "water"), ("waterway", "riverbank")))
+    return f"[out:json][timeout:180];({sel});out body geom;"
+
+
+def green_query(city):
+    bb = bbox_str(city)
+    sel = "".join(f'{t}["{k}"~"^({"|".join(vs)})$"]({bb});' for t in ("way", "relation")
+                  for k, vs in C.GREEN_TAGS.items())
     return f"[out:json][timeout:180];({sel});out body geom;"
 
 
@@ -78,14 +86,13 @@ def fetch_roads(city, force=False):
     print(f"{city.slug}: fetched {len(ways):,} road ways -> {path.name}")
 
 
-def fetch_water(city, force=False):
-    """Water areas as lists of rings (lon/lat). Closed ways are one outer ring;
+def fetch_areas(city, path, query, label, force=False, extra=None):
+    """Areas as lists of rings (lon/lat). Closed ways are one outer ring;
     multipolygon relations keep their outer and inner member ways, which
     classify.py stitches into rings."""
-    path = city.osm_water_json
-    if not force and cached(path, city, "areas"):
+    if not force and cached(path, city, "areas", extra):
         return
-    data = overpass(water_query(city))
+    data = overpass(query)
     areas = []
     for el in data["elements"]:
         line = lambda g: [[p["lon"], p["lat"]] for p in g]  # noqa: E731
@@ -97,15 +104,26 @@ def fetch_water(city, force=False):
                           "inner": [line(m["geometry"]) for m in mem if m.get("role") == "inner"]})
     path.write_text(json.dumps({
         "bbox": list(city.bbox), "osm_base": data.get("osm3s", {}).get("timestamp_osm_base"),
-        "attribution": "(c) OpenStreetMap contributors, ODbL", "areas": areas,
+        "attribution": "(c) OpenStreetMap contributors, ODbL", "areas": areas, **(extra or {}),
     }))
-    print(f"{city.slug}: fetched {len(areas):,} water areas -> {path.name}")
+    print(f"{city.slug}: fetched {len(areas):,} {label} areas -> {path.name}")
+
+
+def fetch_water(city, force=False):
+    fetch_areas(city, city.osm_water_json, water_query(city), "water", force)
+
+
+def fetch_green(city, force=False):
+    tags = {k: sorted(v) for k, v in C.GREEN_TAGS.items()}
+    fetch_areas(city, city.osm_green_json, green_query(city), "green", force, {"tags": tags})
 
 
 def fetch(city, force=False):
     fetch_roads(city, force)
     time.sleep(2)  # be gentle with Overpass
     fetch_water(city, force)
+    time.sleep(2)
+    fetch_green(city, force)
 
 
 def main():
