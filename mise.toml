@@ -38,7 +38,7 @@ description = "Fetch OpenStreetMap roads + water (cached): mise run osm --city <
 run = "uv run python fetch_osm.py"
 
 [tasks.classify]
-description = "Surface classes (water/road/bridge) for tinting: mise run classify --city <slug>"
+description = "Surface classes (water/road/bridge/tree/park) for tinting: mise run classify --city <slug>"
 run = "uv run python classify.py"
 
 [tasks.web]
