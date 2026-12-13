@@ -27,8 +27,25 @@
     #back { position: fixed; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); z-index: 4; display: none; align-items: center; gap: 8px;
       height: 28px; padding: 0 10px; border: 0; cursor: pointer; background: rgba(242, 242, 240, .92); color: #111;
       font: 12px/1.3 var(--sans); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
-    #back:hover { background: #fff; }
-    #back:focus-visible { outline: 2px solid #1f4fd8; outline-offset: 1px; }
+    #back:hover, #info:hover { background: #fff; }
+    #back:focus-visible, #info:focus-visible { outline: 2px solid #1f4fd8; outline-offset: 1px; }
+    #info { display: none; }
+
+    /* Phones, either way up: the caption is tucked behind an Info button so it doesn't cover the model. */
+    @media (max-width: 640px), (max-height: 500px) {
+      #back, #info { height: 44px; padding: 0 16px 0 12px; font-size: 15px; }
+      #info { position: absolute; z-index: 2; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom));
+        display: flex; align-items: center; gap: 8px; border: 0; cursor: pointer; background: rgba(242, 242, 240, .92);
+        color: #111; font-family: var(--sans); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+      #info[aria-expanded=true] { background: #111; color: #fff; }
+      #hud { display: none; box-sizing: border-box; left: max(12px, env(safe-area-inset-left));
+        bottom: calc(max(12px, env(safe-area-inset-bottom)) + 52px); z-index: 2;
+        width: max-content; max-width: min(420px, calc(100% - 24px)); max-height: calc(100% - 76px); overflow-y: auto;
+        padding: 12px 14px; background: rgba(242, 242, 240, .96); color: #111 !important; opacity: 1;
+        font: 13px/1.5 var(--sans); pointer-events: auto;
+        box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 8px 24px rgba(0,0,0,.08); }
+      #hud.open { display: block; }
+    }
 
     /* ---------------------------------------------------------------- controls (panel.js) */
     /* Desktop: a compact floating panel. The sizes are variables so the phone layout can grow them. */
@@ -91,8 +108,6 @@
 
     /* Phones: a bottom sheet, one tab per section, 44px touch targets. */
     @media (max-width: 640px) {
-      #hud { left: 16px; bottom: 12px; max-width: calc(100% - 32px); font-size: 12px; }
-      #back { height: 44px; padding: 0 16px 0 12px; font-size: 15px; }
       #panel { --row: 44px; --hit: 44px; --thumb: 24px; --gap: 12px; --lab: 104px; --val: 48px; --mono: 13px;
         --field: 44px; --check: 22px; --sw-w: 48px; --sw-h: 28px;
         position: static; flex: none; width: auto; max-height: none; overflow: visible; font-size: 15px;
@@ -151,10 +166,24 @@
     .row-open { flex: none; display: flex; align-items: center; min-width: 44px; padding: 0 12px; font-size: 14px;
       color: inherit; text-decoration: none; }
     .row-open:hover { text-decoration: underline; }
+    .row-panel { display: none; }
     .row-name:focus-visible, .row-open:focus-visible, .plate-open:focus-visible, #close:focus-visible {
       outline: 2px solid #1f4fd8; outline-offset: -2px; }
     .empty { color: #4a4a4a; padding: 40px 0; }
     .index footer { color: #4a4a4a; font-size: 13px; }
+
+    /* Narrow screens: no plate. Each row is an accordion that expands to show its own preview. */
+    @media (max-width: 999.98px) {
+      .plate { display: none; }
+      .row { flex-wrap: wrap; }
+      .row-name { justify-content: space-between; gap: 12px; }
+      .row-name::after { content: "+" / ""; font-size: 22px; font-weight: 400; letter-spacing: 0; opacity: .55; }
+      .row.on .row-name::after { content: "−" / ""; }
+      .row.on .row-panel { flex: 0 0 100%; display: flex; flex-direction: column; animation: fade .18s ease-out; }
+      .row-panel img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #c4c4c4; }
+      .row-cap { display: flex; flex-direction: column; gap: 6px; padding: 16px 12px 20px; }
+      .row-cap .mono { color: #d0d0d0; }
+    }
 
     @media (min-width: 1000px) {
       #picker.open { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
@@ -173,7 +202,10 @@
   </script>
 </head>
 <body>
-  <div id="stage"><div id="hud"></div></div>
+  <div id="stage">
+    <div id="hud"></div>
+    <button id="info" aria-controls="hud" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="6"/><path d="M7 6.2v4M7 3.6v.9"/></svg> Info &amp; copyrights</button>
+  </div>
   <div id="status"></div>
   <button id="back" title="Choose another city"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7.5 2 3.5 6l4 4"/></svg> All cities</button>
   <div id="panel" aria-label="Model controls" hidden></div>

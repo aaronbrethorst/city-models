@@ -435,6 +435,13 @@ function updateHud() {
     (roads ? ` · roads &amp; parks <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>` : "");
 }
 
+// On phones the caption stays closed behind the Info button (see the media query in index.html).
+const infoBtn = $("info");
+const showInfo = (on) => { hudEl.classList.toggle("open", on); infoBtn.setAttribute("aria-expanded", on); };
+infoBtn.addEventListener("click", () => showInfo(!hudEl.classList.contains("open")));
+addEventListener("pointerdown", (e) => { if (!e.target.closest("#info, #hud")) showInfo(false); });
+addEventListener("keydown", (e) => { if (e.key === "Escape") showInfo(false); });
+
 // ---------------------------------------------------------------- views
 // Each city's hero view looks from its `view_from` compass direction.
 const FRAMED_ASPECT = 1.25;
@@ -539,32 +546,49 @@ const openOnClick = (a, slug) => a.addEventListener("click", (e) => {
 });
 
 let previewSlug = null;
-const plateImg = $("plate-img");
-plateImg.addEventListener("error", () => { // data releases before data-v4 have no plate.png
-  if (plateImg.src.endsWith("plate.png")) plateImg.src = plateImg.src.replace(/plate\.png$/, "thumb.png");
+// Wide screens show one large plate beside the list; narrow ones expand the chosen row in place.
+const wide = matchMedia("(min-width: 1000px)"), canHover = matchMedia("(hover: hover)");
+const statsLine = (c) => {
+  const km = (m) => (m / 1000).toFixed(1), year = surveyYear(c.survey);
+  return `${km(c.width_m)} × ${km(c.depth_m)} km · ${Math.round(c.relief_m)} m relief${year ? ` · ${year} survey` : ""}`;
+};
+const showPlate = (img, c) => {
+  img.src = `data/${c.slug}/plate.png`;
+  img.alt = `Shaded relief of ${c.name} seen from above`;
+};
+const thumbFallback = (img) => img.addEventListener("error", () => { // data releases before data-v4 have no plate.png
+  if (img.src.endsWith("plate.png")) img.src = img.src.replace(/plate\.png$/, "thumb.png");
 });
+const plateImg = $("plate-img");
+thumbFallback(plateImg);
 openOnClick($("plate-open"), () => previewSlug);
 
-// The large image and caption on the left follow the hovered, focused or tapped row.
-function setPreview(slug) {
-  const c = manifest.find((m) => m.slug === slug);
-  if (!c) return;
+// Marks one row as chosen (none for a null slug). The chosen row is expanded on narrow screens.
+function markRow(slug) {
   for (const row of $("cities").children) {
     const on = row.dataset.slug === slug;
     row.classList.toggle("on", on);
-    row.querySelector(".row-name")?.setAttribute("aria-pressed", on);
+    row.querySelector(".row-name")?.setAttribute("aria-expanded", on);
+    const img = row.querySelector("img");
+    if (on && img && !img.getAttribute("src")) showPlate(img, manifest.find((m) => m.slug === slug));
   }
+}
+
+// Chooses a city: its row, and the large plate and caption that wide screens show beside the list.
+function setPreview(slug) {
+  const c = manifest.find((m) => m.slug === slug);
+  if (!c) return;
+  markRow(slug);
   if (previewSlug === slug) return;
   previewSlug = slug;
-  const km = (m) => (m / 1000).toFixed(1);
-  const year = surveyYear(c.survey);
-  plateImg.src = `data/${slug}/plate.png`;
-  plateImg.alt = `Shaded relief of ${c.name} seen from above`;
+  showPlate(plateImg, c);
   $("plate-name").textContent = `${c.name}, ${c.state}`;
   $("plate-area").textContent = c.area;
-  $("plate-stats").textContent = `${km(c.width_m)} × ${km(c.depth_m)} km · ${Math.round(c.relief_m)} m relief${year ? ` · ${year} survey` : ""}`;
+  $("plate-stats").textContent = statsLine(c);
   $("plate-open").href = cityHref(slug);
 }
+// Rows can all be collapsed on a narrow screen, but the plate always shows a city.
+wide.addEventListener("change", () => { if (wide.matches && previewSlug) markRow(previewSlug); });
 
 function renderPicker() {
   const rows = $("cities");
@@ -575,28 +599,51 @@ function renderPicker() {
   }
   $("city-count").textContent = `${manifest.length} US downtowns`;
   rows.replaceChildren(...[...manifest].sort((a, b) => a.name.localeCompare(b.name)).map((c) => {
-    const row = document.createElement("div");
-    row.className = "row";
+    const el = (tag, cls, text) => {
+      const e = document.createElement(tag);
+      e.className = cls;
+      if (text) e.textContent = text;
+      return e;
+    };
+    const link = (cls, text) => {
+      const a = el("a", cls, text);
+      a.href = cityHref(c.slug);
+      openOnClick(a, () => c.slug);
+      return a;
+    };
+    const row = el("div", "row");
     row.dataset.slug = c.slug;
-    const name = document.createElement("button");
-    name.className = "row-name";
-    name.textContent = c.name;
-    const open = document.createElement("a");
-    open.className = "row-open";
-    open.textContent = "Open";
-    open.href = cityHref(c.slug);
+    const name = el("button", "row-name", c.name);
+    name.setAttribute("aria-controls", `panel-${c.slug}`);
+    const open = link("row-open", "Open");
     open.setAttribute("aria-label", `Open the ${c.name} model`);
-    openOnClick(open, () => c.slug);
-    const preview = () => setPreview(c.slug);
-    row.addEventListener("mouseenter", preview);
-    name.addEventListener("focus", preview);
-    name.addEventListener("click", preview);
-    row.append(name, open);
+
+    // The preview a narrow screen shows under the row. Its image loads when the row first expands.
+    const panel = el("div", "row-panel");
+    panel.id = `panel-${c.slug}`;
+    const img = el("img", "");
+    thumbFallback(img);
+    const cap = el("div", "row-cap");
+    cap.append(el("div", "plate-area", `${c.area}, ${c.state}`), el("div", "mono", statsLine(c)), link("plate-open", "Open model"));
+    panel.append(img, cap);
+
+    // Hover and focus only preview on wide screens: a tap fires both before its click, which
+    // would expand the row and then collapse it again.
+    row.addEventListener("mouseenter", () => { if (wide.matches && canHover.matches) setPreview(c.slug); });
+    name.addEventListener("focus", () => { if (wide.matches) setPreview(c.slug); });
+    name.addEventListener("click", () => {
+      if (wide.matches) return setPreview(c.slug);
+      if (row.classList.contains("on")) return markRow(null);
+      setPreview(c.slug);
+      row.scrollIntoView({ block: "nearest", behavior: "smooth" }); // the row above may have collapsed
+    });
+    row.append(name, open, panel);
     return row;
   }));
   const start = city?.info.slug ?? previewSlug ?? manifest[0].slug;
   previewSlug = null; // force a repaint of the plate
   setPreview(start);
+  if (!wide.matches && !city) markRow(null); // start with the whole list in view
 }
 
 function openPicker({ push = false } = {}) {
