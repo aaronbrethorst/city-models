@@ -173,7 +173,13 @@
     .row-name:focus-visible, .row-open:focus-visible, .plate-open:focus-visible, #close:focus-visible {
       outline: 2px solid #1f4fd8; outline-offset: -2px; }
     .empty { color: #4a4a4a; padding: 40px 0; }
-    .index footer { color: #4a4a4a; font-size: 13px; }
+    .home { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -12px 0 4px; font-size: 14px;
+      color: #111; text-decoration: none; }
+    .home:hover { text-decoration: underline; }
+    .index footer { display: flex; flex-direction: column; gap: 20px; color: #4a4a4a; font-size: 14px; }
+    .index footer h2 { margin: 0 0 4px; color: #111; font-size: 15px; font-weight: 600; line-height: 1.4; }
+    .index footer a { color: #111; }
+    .home:focus-visible, .index footer a:focus-visible { outline: 2px solid #1f4fd8; outline-offset: 2px; }
 
     /* Narrow screens: no plate. Each row is an accordion that expands to show its own preview. */
     @media (max-width: 999.98px) {
@@ -226,6 +232,7 @@
     <div class="index">
       <header>
         <div>
+          <a class="home" href="https://www.brethorsting.com/"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7.5 2 3.5 6l4 4"/></svg> brethorsting.com</a>
           <h1>Lidar cities</h1>
           <p>3D models of <span id="city-count">US downtowns</span>, built from USGS lidar surveys.
             Choose a city to preview it, or use Open to go straight to its model.</p>
@@ -233,8 +240,26 @@
         <button id="close" hidden>Close</button>
       </header>
       <div class="rows" id="cities"></div>
-      <footer>Data: USGS 3D Elevation Program, public domain. Loaded from the usgs-lidar-public
-        Entwine Point Tile datasets on AWS.</footer>
+      <footer>
+        <section>
+          <h2>About</h2>
+          <p>Each model is made from millions of laser measurements taken from aircraft. They are gridded into a
+            single surface of buildings, terrain, piers and elevated roads that you can orbit, relight and recolor
+            in your browser. The code is <a href="https://github.com/aaronbrethorst/city-models">on GitHub</a>.</p>
+        </section>
+        <section>
+          <h2>Disclaimer</h2>
+          <p>These models are for looking at, not for navigation, surveying, engineering or safety decisions.
+            Survey dates vary by city, so recent construction may be missing. Filtering removes most trees and
+            can leave errors, and road, water and park colors are approximate. The models are provided as is, with
+            no warranty. This is a personal project, not affiliated with or endorsed by USGS or any city.</p>
+        </section>
+        <section>
+          <h2>Data</h2>
+          <p>Lidar: USGS 3D Elevation Program, public domain, from the usgs-lidar-public datasets on AWS.
+            Roads, water and parks: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, ODbL.</p>
+        </section>
+      </footer>
     </div>
   </section>
 
